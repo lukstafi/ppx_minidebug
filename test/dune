@@ -4,13 +4,16 @@
  (libraries ppx_minidebug ppxlib)
  (modes exe))
 
+; The standalone driver gets literal file names rather than %{input}: recent dune versions
+; expand a named dependency to a ./-prefixed path, which ends up in the generated ~fname.
+
 (rule
  (targets test_debug_sexp.actual.ml)
  (deps
   (:pp pp.exe)
   (:input test_debug_sexp.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_sexp.ml -o %{targets})))
 
 (rule
  (targets test_debug_pp.actual.ml)
@@ -18,7 +21,7 @@
   (:pp pp.exe)
   (:input test_debug_pp.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_pp.ml -o %{targets})))
 
 (rule
  (targets test_debug_show.actual.ml)
@@ -26,7 +29,7 @@
   (:pp pp.exe)
   (:input test_debug_show.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_show.ml -o %{targets})))
 
 (rule
  (targets test_debug_unannot_bindings.actual.ml)
@@ -34,7 +37,7 @@
   (:pp pp.exe)
   (:input test_debug_unannot_bindings.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_unannot_bindings.ml -o %{targets})))
 
 (rule
  (targets test_debug_interrupts.actual.ml)
@@ -42,7 +45,7 @@
   (:pp pp.exe)
   (:input test_debug_interrupts.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_interrupts.ml -o %{targets})))
 
 (rule
  (targets test_debug_log_nothing.actual.ml)
@@ -50,7 +53,7 @@
   (:pp pp.exe)
   (:input test_debug_log_nothing.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_log_nothing.ml -o %{targets})))
 
 (rule
  (targets test_debug_log_prefixed.actual.ml)
@@ -58,7 +61,7 @@
   (:pp pp.exe)
   (:input test_debug_log_prefixed.ml))
  (action
-  (run ./%{pp} --impl %{input} -o %{targets})))
+  (run ./%{pp} --impl test_debug_log_prefixed.ml -o %{targets})))
 
 (rule
  (targets test_debug_log_level_consistency.actual.ml)
@@ -69,7 +72,7 @@
   (setenv
    PPX_MINIDEBUG_TEST_LOG_LEVEL_CONSISTENCY
    9
-   (run ./%{pp} --impl %{input} -o %{targets}))))
+   (run ./%{pp} --impl test_debug_log_level_consistency.ml -o %{targets}))))
 
 (rule
  (alias runtest)
@@ -152,7 +155,7 @@
    debugger_sexp_profile.log
    (pipe-stdout
     (run %{dep:../bin/minidebug_view.exe} debugger_sexp_1.db profile)
-    (run %{dep:../bin/filter_test_output.exe})))))
+    (run %{dep:../bin/filter_test_output.exe} --sort-table-rows)))))
 
 (rule
  (alias runtest)
@@ -618,7 +621,7 @@
   (:pp pp.exe)
   (:input test_auto_instrument.ml))
  (action
-  (run ./%{pp} --auto --impl %{input} -o %{targets})))
+  (run ./%{pp} --auto --impl test_auto_instrument.ml -o %{targets})))
 
 (rule
  (alias runtest)
@@ -631,7 +634,7 @@
   (:pp pp.exe)
   (:input test_auto_disable.ml))
  (action
-  (run ./%{pp} --auto --impl %{input} -o %{targets})))
+  (run ./%{pp} --auto --impl test_auto_disable.ml -o %{targets})))
 
 (rule
  (alias runtest)
@@ -644,7 +647,7 @@
   (:pp pp.exe)
   (:input test_auto_no_functions.ml))
  (action
-  (run ./%{pp} --auto --impl %{input} -o %{targets})))
+  (run ./%{pp} --auto --impl test_auto_no_functions.ml -o %{targets})))
 
 (rule
  (alias runtest)
@@ -659,7 +662,7 @@
   (:pp pp.exe)
   (:input test_auto_mixed.ml))
  (action
-  (run ./%{pp} --auto --impl %{input} -o %{targets})))
+  (run ./%{pp} --auto --impl test_auto_mixed.ml -o %{targets})))
 
 (rule
  (alias runtest)
@@ -672,7 +675,7 @@
   (:pp pp.exe)
   (:input test_auto_poly.ml))
  (action
-  (run ./%{pp} --auto --impl %{input} -o %{targets})))
+  (run ./%{pp} --auto --impl test_auto_poly.ml -o %{targets})))
 
 (rule
  (alias runtest)
