@@ -127,13 +127,18 @@ Examples:
 
 ### Stateful CLI (AI Agent Integration)
 
-An AI assistant can drive the TUI through plain CLI calls: the TUI keeps its state in the database, and a CLI client renders the screen or sends it commands.
+An AI assistant can drive the TUI through plain CLI calls: the TUI keeps its state in the database, and a CLI client reads that state or sends the TUI commands. The TUI must stay running, since it is the process that executes the commands, so use two terminals on the same database.
+
+In the first terminal, start the TUI with database-backed state and leave it open:
 
 ```bash
-# Start the TUI with database-backed state
 minidebug_view trace.db tui --db-mode
+```
 
-# Render the current screen as text
+In the second, act as the client:
+
+```bash
+# Print the current tree as text: every item of the expanded tree, not only the rows on screen
 minidebug_view trace.db tui-render
 
 # Send commands: navigation, expansion, search
