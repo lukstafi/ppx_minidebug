@@ -5,6 +5,9 @@
 - **Expandable Long Values**: Truncated leaf entries now render as expandable multiline content, improving readability for large data structures
 - **Highlight Navigation in TUI**: New `m`/`M` keys to jump to next/previous search highlight with automatic expansion
 - **Numeric Sexp Inlining**: Numeric-only sexp entries are now inlined for better searchability
+- **Profiling Summary**: `minidebug_view <db> profile` prints an aggregated per-function summary (calls, total, average, min, max), inspired by Landmarks
+- **Dune Instrumentation Backend**: ppx_minidebug can be used as a dune instrumentation backend, with automatic instrumentation of functions (#50)
+- **Mouse Support in TUI**: clicking and wheel scrolling
 
 ### Fixed
 
@@ -13,9 +16,13 @@
 - Fixed backward goto-highlight (`M`) to skip current highlight first
 - Fixed Windows symlink issue with database file resolution
 - Removed unnecessary `ALTER` statements in DB migration code
+- Fixed TUI highlights being skipped for scopes reachable through more than one parent (#84)
+- Fixed ToC files: not created at log level 0, truncated on `snapshot_every_sec` snapshots, and correct when the debug channel is stdout (PrintBox backend)
+- Fixed a type error when building with OCaml 5.5
 
 ### Changed
 
+- Depend on the released `notty-community` (>= 0.2.4) from the opam repository instead of pinning a fork. That release is not available on Windows: until upstream ships Windows console support (ocaml-community/notty-community#12), Windows builds need `opam pin add notty-community.dev git+https://github.com/lukstafi/notty-community.git`
 - Lower-bound `cohttp-eio` dependency for `ocaml-mcp`
 - Updated README to remove outdated platform independence note
 - Database-backed TUI state improvements
