@@ -209,9 +209,8 @@ CREATE INDEX idx_tui_commands_by_batch ON tui_commands(batch_id, id);
 
 ### Phase 5: Cleanup and Deprecation
 
-11. **Deprecate MCP server**
-    - Mark MCP tools as deprecated in docs
-    - Remove MCP server in future release
+11. **Remove MCP server** (done in 3.2.0)
+    - The MCP server, its vendored `ocaml-mcp` and their dependencies are removed
 
 12. **Update documentation**
     - New CLI commands for AI agents

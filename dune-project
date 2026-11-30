@@ -61,11 +61,6 @@
   sqlite3
   (notty-community
    (>= 0.2.4))
-  uutf
-  eio_main
-  yojson
-  jsonrpc
-  (cohttp-eio
-   (>= "6.1.1")))
+  uutf)
  (tags
   (logger debugger "printf debugging")))

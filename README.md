@@ -125,35 +125,25 @@ Examples:
 - `"Error*"` → matches `*Error**` (finds "Error" at start of word)
 - `"test_[0-9]"` → matches `*test_[0-9]*` (finds "test_" followed by digit)
 
-### MCP Server (AI Agent Integration)
+### Stateful CLI (AI Agent Integration)
 
-**Model Context Protocol (MCP)** support enables AI assistants like Claude to directly query and explore debug traces. The MCP server provides interactive TUI-style navigation plus powerful search/query tools.
+An AI assistant can drive the TUI through plain CLI calls: the TUI keeps its state in the database, and a CLI client renders the screen or sends it commands.
 
 ```bash
-# Start MCP server for Claude Desktop or other MCP clients
-minidebug_mcp trace.db
+# Start the TUI with database-backed state
+minidebug_view trace.db tui --db-mode
+
+# Render the current screen as text
+minidebug_view trace.db tui-render
+
+# Send commands: navigation, expansion, search
+minidebug_view trace.db tui-cmd down down enter /error
+
+# Cursor, search slots and other status
+minidebug_view trace.db tui-status
 ```
 
-**Configuration for Claude Desktop:**
-Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
-```json
-{
-  "mcpServers": {
-    "ppx_minidebug": {
-      "command": "minidebug_mcp",
-      "args": ["/path/to/trace.db"]
-    }
-  }
-}
-```
-
-**Key MCP Tools:**
-- `minidebug/tui-execute` — Interactive TUI navigation with stateful cursor/search/expansions
-- `minidebug/search-tree` — Search with full ancestor context (best for AI analysis)
-- `minidebug/search-intersection` — Find scopes matching ALL patterns
-- `minidebug/search-extract` — Extract values along DAG paths with deduplication
-
-See [CLI.md](CLI.md) for complete MCP tool documentation.
+The one-shot commands `search-tree`, `search-intersection` and `search-extract` cover most scripted analysis without a session; see [CLI.md](CLI.md) and `minidebug_view --help`. The MCP server of 3.1 was removed in 3.2.0 in favour of these commands.
 
 ## Extension Points
 

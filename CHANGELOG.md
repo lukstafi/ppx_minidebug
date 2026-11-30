@@ -9,6 +9,10 @@
 - **Dune Instrumentation Backend**: ppx_minidebug can be used as a dune instrumentation backend, with automatic instrumentation of functions (#50)
 - **Mouse Support in TUI**: clicking and wheel scrolling
 
+### Removed
+
+- **Breaking**: the MCP server (`minidebug_mcp`) and the vendored `ocaml-mcp` are removed. The stateful CLI replaces it: `minidebug_view <db> tui --db-mode` with the `tui-render`, `tui-cmd` and `tui-status` commands. This drops the `eio_main`, `cohttp-eio`, `jsonrpc` and `yojson` dependencies
+
 ### Fixed
 
 - Fixed duplicate data in wrapped long values when `show_times` enabled
