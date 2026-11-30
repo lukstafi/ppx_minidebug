@@ -17,6 +17,15 @@ let filter_bare_time_spans line =
   let re2 = Str.regexp "[0-9]+\\.[0-9]+s" in
   Str.global_replace re2 "TIME" line
 
+(** The run header's command line names the test executable the way dune invoked it, which
+    on Windows is [.\test.exe] where every other platform has [./test.exe]. *)
+let filter_command_line line =
+  let prefix = "Command: .\\" in
+  let n = String.length prefix in
+  if String.length line >= n && String.sub line 0 n = prefix then
+    "Command: ./" ^ String.sub line n (String.length line - n)
+  else line
+
 (** With [--profile-table], the lines after a row of dashes are the rows of the profile
     command's table. Their columns are padded by the printed width of each time and they
     are ordered by measured time, both of which vary between runs: the padding after a
@@ -36,7 +45,9 @@ let () =
        in
        let is_elapsed = String.length line >= 9 && String.sub line 0 9 = "Elapsed: " in
        if (not is_timestamp) && not is_elapsed then
-         let line = filter_bare_time_spans (filter_time_spans line) in
+         let line =
+           filter_command_line (filter_bare_time_spans (filter_time_spans line))
+         in
          if !in_table then table_rows := uniform_padding line :: !table_rows
          else (
            print_endline line;
