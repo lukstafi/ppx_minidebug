@@ -1,4 +1,4 @@
-(** Shared types and utilities for both TUI and MCP frontends *)
+(** Shared types and utilities for the TUI and the stateful CLI *)
 
 (** Sanitize text: replace control chars (newlines, tabs, etc.) with spaces. *)
 let sanitize_text s =
@@ -261,7 +261,7 @@ type view_state = {
       (* Track result counts per slot to detect search updates *)
 }
 
-(** Command type - abstracts keyboard events for both TUI and MCP *)
+(** Command type - abstracts keyboard events for the TUI and the stateful CLI *)
 type command =
   | Navigate of
       [ `Up | `Down | `PageUp | `PageDown | `QuarterUp | `QuarterDown | `Home | `End ]
@@ -540,7 +540,7 @@ let build_visible_items (module Q : Query.S) expanded ~expanded_values values_fi
   in
   Array.of_list items
 
-(** MCP-compatible TUI core - uses TextRenderer *)
+(** TUI core for a text frontend - uses TextRenderer *)
 module type TUI_CORE = sig
   type state = view_state
 
@@ -549,7 +549,7 @@ module type TUI_CORE = sig
   val wait_for_searches : state -> timeout_sec:float -> state
 end
 [@@warning "-32"]
-(* Suppress unused value warnings - will be implemented for MCP *)
+(* Suppress unused value warnings: no frontend implements this signature *)
 
 (** Toggle expansion of current item (or unfold ellipsis, or expand long value) *)
 let toggle_expansion state =

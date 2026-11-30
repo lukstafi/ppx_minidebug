@@ -17,19 +17,3 @@
   notty-community
   notty-community.unix
   uutf))
-
-(library
- (name minidebug_mcp)
- (modules minidebug_mcp)
- (libraries
-  minidebug_client
-  minidebug_cli
-  unix
-  logs
-  eio_main
-  mcp
-  mcp.sdk
-  mcp.rpc
-  mcp.server)
- (flags
-  (:standard -w -27)))

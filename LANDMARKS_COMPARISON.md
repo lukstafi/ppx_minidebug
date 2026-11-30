@@ -21,7 +21,7 @@ Both tools use PPX preprocessing to instrument OCaml code with enter/exit calls 
 | **Timing precision** | CPU cycles via `rdtsc` (x86-64) / `cntvct_el0` (ARM64) | Elapsed time via `mtime` (nanosecond monotonic clock) |
 | **Memory tracking** | Yes (`Gc.allocated_bytes`, major heap) | No |
 | **Auto mode** | `[@@@landmark "auto"]` -- all top-level functions | Scoped -- instruments within `%debug_sexp`/`%track_show` etc. |
-| **Output** | Text tree, JSON, web viewer | SQLite database + TUI, MCP server |
+| **Output** | Text tree, JSON, web viewer | SQLite database + TUI, CLI |
 | **Zero-cost disable** | `--remove` PPX flag strips annotations | `[%%global_debug_log_level 0]` eliminates generated code |
 | **Recursive handling** | Deduplicates by default (only times outermost call) | Logs every call including recursive ones |
 | **Thread safety** | `Landmark_threads` module (mutex-based) | Per-runtime instances with thread-local storage |
