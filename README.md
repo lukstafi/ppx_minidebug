@@ -148,7 +148,7 @@ minidebug_view trace.db tui-cmd down down enter /error
 minidebug_view trace.db tui-status
 ```
 
-The one-shot commands `search-tree`, `search-intersection` and `search-extract` cover most scripted analysis without a session; see [CLI.md](CLI.md) and `minidebug_view --help`. The MCP server of 3.1 was removed in 3.2.0 in favour of these commands.
+The one-shot commands `search-tree`, `search-intersection` and `search-extract` cover most scripted analysis without a session, and the trace is an SQLite database that can be queried directly. [CLI.md](CLI.md#using-the-viewer-from-an-ai-agent) describes all three routes, including how to run the TUI without a terminal. The MCP server of 3.1 was removed in 3.2.0 in favour of these.
 
 ## Extension Points
 
