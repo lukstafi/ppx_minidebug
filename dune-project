@@ -60,7 +60,7 @@
    (>= 2.5.0))
   sqlite3
   (notty-community
-   (= dev))
+   (>= 0.2.4))
   uutf
   eio_main
   yojson

@@ -31,6 +31,11 @@ jobs:
         ocaml-compiler: ${{ matrix.ocaml-compiler }}
         dune-cache: true
         allow-prerelease-opam: true
+    # opam's notty-community 0.2.4 is unavailable on Windows; the fork carries the console
+    # support proposed upstream in ocaml-community/notty-community#12.
+    - name: Pin notty-community fork on Windows
+      if: runner.os == 'Windows'
+      run: opam pin add -n notty-community.dev git+https://github.com/lukstafi/notty-community.git
     - run: opam pin -n .
     - run: opam install . -y --deps-only --with-test --with-doc
     - run: opam exec -- dune build
