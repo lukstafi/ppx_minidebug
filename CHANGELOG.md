@@ -30,7 +30,6 @@
 ### Changed
 
 - Depend on the released `notty-community` (>= 0.2.4) from the opam repository instead of pinning a fork. That release is not available on Windows: until upstream ships Windows console support (ocaml-community/notty-community#12), Windows builds need `opam pin add notty-community.dev git+https://github.com/lukstafi/notty-community.git`
-- Lower-bound `cohttp-eio` dependency for `ocaml-mcp`
 - Updated README to remove outdated platform independence note
 - Database-backed TUI state improvements
 
