@@ -540,6 +540,13 @@ let parse_key state event =
         | _ -> None)
   | Some (`Paste _) -> None
   | Some (`Key (key : Unescape.key)) -> (
+      (* A terminal that does not translate carriage return to line feed (stty -icrnl)
+         delivers Enter as CR, which released notty-community decodes as Ctrl+M. *)
+      let key : Unescape.key =
+        match key with
+        | `ASCII 'M', mods when List.mem `Ctrl mods -> (`Enter, [])
+        | _ -> key
+      in
       match state.I.quiet_path_input with
       | Some _ -> (
           match key with

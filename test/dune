@@ -155,7 +155,7 @@
    debugger_sexp_profile.log
    (pipe-stdout
     (run %{dep:../bin/minidebug_view.exe} debugger_sexp_1.db profile)
-    (run %{dep:../bin/filter_test_output.exe} --sort-table-rows)))))
+    (run %{dep:../bin/filter_test_output.exe} --profile-table)))))
 
 (rule
  (alias runtest)

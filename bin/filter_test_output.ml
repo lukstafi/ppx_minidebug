@@ -15,17 +15,18 @@ let filter_bare_time_spans line =
   let line = Str.global_replace re1 "TIME" line in
   (* Then handle fractional seconds like 1.23s (requires decimal point) *)
   let re2 = Str.regexp "[0-9]+\\.[0-9]+s" in
-  let line = Str.global_replace re2 "TIME" line in
-  (* Columns are padded by the printed width of each time, which varies between runs. *)
-  Str.global_replace (Str.regexp "TIME  +") "TIME     " line
+  Str.global_replace re2 "TIME" line
 
-(** With [--sort-table-rows], the lines after a row of dashes are sorted before printing:
-    the profile command orders its rows by measured time, which varies between runs. *)
+(** With [--profile-table], the lines after a row of dashes are the rows of the profile
+    command's table. Their columns are padded by the printed width of each time and they
+    are ordered by measured time, both of which vary between runs: the padding after a
+    time is made uniform and the rows are sorted before printing. *)
 let () =
-  let sort_table_rows = Array.exists (String.equal "--sort-table-rows") Sys.argv in
+  let profile_table = Array.exists (String.equal "--profile-table") Sys.argv in
   let table_rows = ref [] in
   let in_table = ref false in
   let is_rule line = String.length line > 0 && String.for_all (Char.equal '-') line in
+  let uniform_padding = Str.global_replace (Str.regexp "TIME  +") "TIME     " in
   (try
      while true do
        let line = input_line stdin in
@@ -36,10 +37,10 @@ let () =
        let is_elapsed = String.length line >= 9 && String.sub line 0 9 = "Elapsed: " in
        if (not is_timestamp) && not is_elapsed then
          let line = filter_bare_time_spans (filter_time_spans line) in
-         if !in_table then table_rows := line :: !table_rows
+         if !in_table then table_rows := uniform_padding line :: !table_rows
          else (
            print_endline line;
-           if sort_table_rows && is_rule line then in_table := true)
+           if profile_table && is_rule line then in_table := true)
      done
    with End_of_file -> ());
   List.iter print_endline (List.sort String.compare !table_rows)
