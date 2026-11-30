@@ -15,7 +15,7 @@
 
 (documentation https://lukstafi.github.io/ppx_minidebug/ppx_minidebug)
 
-(version 3.1.0)
+(version 3.2.0)
 
 (using mdx 0.4)
 
