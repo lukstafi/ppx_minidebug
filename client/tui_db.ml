@@ -774,17 +774,20 @@ let poll_pending_commands tui_db =
   Sqlite3.finalize stmt |> ignore;
   List.rev !commands
 
-(** Mark a command as processing *)
+(** Claim a command for processing, and say whether the claim took. Only a command that is
+    still pending can be claimed: one a client withdrew after its timeout must not run,
+    even if this TUI had already fetched it together with the rest of its batch. *)
 let mark_command_processing tui_db cmd_id =
   ensure_tables tui_db;
   let db = tui_db.db in
   let stmt =
     Sqlite3.prepare db
-      "UPDATE tui_commands SET status = 'processing' WHERE id = ?"
+      "UPDATE tui_commands SET status = 'processing' WHERE id = ? AND status = 'pending'"
   in
   Sqlite3.bind_int stmt 1 cmd_id |> ignore;
-  let _ = Sqlite3.step stmt in
-  Sqlite3.finalize stmt |> ignore
+  let rc = Sqlite3.step stmt in
+  Sqlite3.finalize stmt |> ignore;
+  rc = Sqlite3.Rc.DONE && Sqlite3.changes db = 1
 
 (** Mark a command as done *)
 let mark_command_done tui_db cmd_id =
@@ -876,10 +879,10 @@ let get_batch_errors tui_db batch_id =
   Sqlite3.finalize stmt |> ignore;
   List.rev !errors
 
-(** Withdraw the commands of a batch that no TUI has picked up, and return how many there
-    were. A command left pending would be executed by whichever TUI opens the database
-    next: a stale [q] would quit it, and a caller that retried would have its commands
-    applied twice. *)
+(** Withdraw the commands of a batch that no TUI has claimed, and return how many there
+    were, or the reason the update did not go through. A command left pending would be
+    executed by whichever TUI opens the database next: a stale [q] would quit it, and a
+    caller that retried would have its commands applied twice. *)
 let cancel_pending_batch tui_db batch_id =
   ensure_tables tui_db;
   let db = tui_db.db in
@@ -891,9 +894,11 @@ let cancel_pending_batch tui_db batch_id =
         WHERE batch_id = ? AND status = 'pending'|}
   in
   Sqlite3.bind_text stmt 1 batch_id |> ignore;
-  Sqlite3.step stmt |> ignore;
+  let rc = Sqlite3.step stmt in
   Sqlite3.finalize stmt |> ignore;
-  Sqlite3.changes db
+  match rc with
+  | Sqlite3.Rc.DONE -> Ok (Sqlite3.changes db)
+  | rc -> Error (Printf.sprintf "%s (%s)" (Sqlite3.errmsg db) (Sqlite3.Rc.to_string rc))
 
 (** Wait for batch completion with timeout. On a timeout the commands still pending are
     withdrawn, see {!cancel_pending_batch}. *)
@@ -901,12 +906,18 @@ let wait_for_batch tui_db batch_id ~timeout_sec =
   let start_time = Unix.gettimeofday () in
   let rec poll () =
     if Unix.gettimeofday () -. start_time > timeout_sec then
-      let withdrawn = cancel_pending_batch tui_db batch_id in
-      Error
-        (Printf.sprintf
-           "Timeout waiting for batch: is a TUI running with --db-mode on this database? \
-            %d unprocessed command(s) withdrawn."
-           withdrawn)
+      let asking =
+        "Timeout waiting for batch: is a TUI running with --db-mode on this database?"
+      in
+      match cancel_pending_batch tui_db batch_id with
+      | Ok withdrawn ->
+          Error (Printf.sprintf "%s %d unprocessed command(s) withdrawn." asking withdrawn)
+      | Error reason ->
+          Error
+            (Printf.sprintf
+               "%s The unprocessed commands could NOT be withdrawn (%s): a TUI may still \
+                execute them."
+               asking reason)
     else if is_batch_complete tui_db batch_id then
       let errors = get_batch_errors tui_db batch_id in
       if errors = [] then Ok () else Error (Printf.sprintf "Batch had errors: %s"
