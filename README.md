@@ -4,6 +4,8 @@
 
 `ppx_minidebug` is a PPX extension that automatically instruments your OCaml code with debug logging. Traces are stored in a SQLite database and explored via an interactive TUI, making it easy to understand program execution, debug issues, and analyze behavior.
 
+> **Status: maintenance mode.** ppx_minidebug gets bug fixes and compatibility updates for new OCaml releases. New features are added when a user asks for one, so reports and requests are welcome in the [issues](https://github.com/lukstafi/ppx_minidebug/issues) and [discussions](https://github.com/lukstafi/ppx_minidebug/discussions). Only the latest release is maintained.
+
 ## Quick Start
 
 ### Installation

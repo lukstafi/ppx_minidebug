@@ -1,3 +1,5 @@
+# Status: maintenance mode. Bug fixes and compatibility with new OCaml releases; new
+# features when a user asks for one. Only the latest release is maintained.
 x-maintenance-intent: ["(latest)"]
 # No "@runtest" here: the PPX-output tests compare pretty-printed code, which varies with the
 # ppxlib and compiler versions of the switch. They run in this repository's CI instead.
