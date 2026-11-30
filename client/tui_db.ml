@@ -121,8 +121,18 @@ type tui_db = {
 (** Initialize TUI state tables. These tables support DB-backed TUI state for CLI client
     access. *)
 let initialize_tui_tables db =
+  let exec sql =
+    match Sqlite3.exec db sql with
+    | Sqlite3.Rc.OK -> ()
+    | rc ->
+        failwith
+          (Printf.sprintf
+             "cannot set up the TUI state tables: %s (%s). The trace database must be \
+              writable."
+             (Sqlite3.errmsg db) (Sqlite3.Rc.to_string rc))
+  in
   (* Core state table - singleton row for TUI state *)
-  Sqlite3.exec db
+  exec
     {|CREATE TABLE IF NOT EXISTS tui_state (
         id INTEGER PRIMARY KEY DEFAULT 1,
         revision INTEGER NOT NULL DEFAULT 0,
@@ -141,14 +151,13 @@ let initialize_tui_tables db =
         expanded_scopes TEXT NOT NULL DEFAULT '[]',
         unfolded_ellipsis TEXT NOT NULL DEFAULT '[]',
         status_history TEXT NOT NULL DEFAULT '[]'
-      )|}
-  |> ignore;
+      )|};
 
   (* Insert singleton row if not exists *)
-  Sqlite3.exec db "INSERT OR IGNORE INTO tui_state (id) VALUES (1)" |> ignore;
+  exec "INSERT OR IGNORE INTO tui_state (id) VALUES (1)";
 
   (* Visible items table - flattened view of tree *)
-  Sqlite3.exec db
+  exec
     {|CREATE TABLE IF NOT EXISTS tui_visible_items (
         idx INTEGER PRIMARY KEY,
         content_type TEXT NOT NULL,
@@ -163,15 +172,13 @@ let initialize_tui_tables db =
         is_expanded BOOLEAN NOT NULL,
         is_value_long BOOLEAN NOT NULL DEFAULT 0,
         is_value_expanded BOOLEAN NOT NULL DEFAULT 0
-      )|}
-  |> ignore;
-  Sqlite3.exec db
+      )|};
+  exec
     "CREATE INDEX IF NOT EXISTS idx_tui_visible_items_content ON \
-     tui_visible_items(content_type, scope_id, seq_id)"
-  |> ignore;
+     tui_visible_items(content_type, scope_id, seq_id)";
 
   (* Search slots table - 4 independent search slots *)
-  Sqlite3.exec db
+  exec
     {|CREATE TABLE IF NOT EXISTS tui_search_slots (
         slot_number INTEGER PRIMARY KEY,
         search_type TEXT NOT NULL,
@@ -183,26 +190,23 @@ let initialize_tui_tables db =
         started_at REAL,
         updated_at REAL,
         error_text TEXT
-      )|}
-  |> ignore;
+      )|};
 
   (* Search results table - matches per slot *)
-  Sqlite3.exec db
+  exec
     {|CREATE TABLE IF NOT EXISTS tui_search_results (
         slot_number INTEGER NOT NULL,
         scope_id INTEGER NOT NULL,
         seq_id INTEGER NOT NULL,
         is_match BOOLEAN NOT NULL,
         PRIMARY KEY (slot_number, scope_id, seq_id)
-      )|}
-  |> ignore;
-  Sqlite3.exec db
+      )|};
+  exec
     "CREATE INDEX IF NOT EXISTS idx_tui_search_results_lookup ON \
-     tui_search_results(scope_id, seq_id)"
-  |> ignore;
+     tui_search_results(scope_id, seq_id)";
 
   (* Command queue table - CLI clients write, TUI server reads *)
-  Sqlite3.exec db
+  exec
     {|CREATE TABLE IF NOT EXISTS tui_commands (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         client_id TEXT NOT NULL,
@@ -212,14 +216,11 @@ let initialize_tui_tables db =
         error_text TEXT,
         created_at REAL NOT NULL DEFAULT (unixepoch()),
         processed_at REAL
-      )|}
-  |> ignore;
-  Sqlite3.exec db
-    "CREATE INDEX IF NOT EXISTS idx_tui_commands_pending ON tui_commands(status, id)"
-  |> ignore;
-  Sqlite3.exec db
+      )|};
+  exec
+    "CREATE INDEX IF NOT EXISTS idx_tui_commands_pending ON tui_commands(status, id)";
+  exec
     "CREATE INDEX IF NOT EXISTS idx_tui_commands_by_batch ON tui_commands(batch_id, id)"
-  |> ignore
 
 (** Create a TUI database context *)
 let create db_path =
@@ -773,17 +774,20 @@ let poll_pending_commands tui_db =
   Sqlite3.finalize stmt |> ignore;
   List.rev !commands
 
-(** Mark a command as processing *)
+(** Claim a command for processing, and say whether the claim took. Only a command that is
+    still pending can be claimed: one a client withdrew after its timeout must not run,
+    even if this TUI had already fetched it together with the rest of its batch. *)
 let mark_command_processing tui_db cmd_id =
   ensure_tables tui_db;
   let db = tui_db.db in
   let stmt =
     Sqlite3.prepare db
-      "UPDATE tui_commands SET status = 'processing' WHERE id = ?"
+      "UPDATE tui_commands SET status = 'processing' WHERE id = ? AND status = 'pending'"
   in
   Sqlite3.bind_int stmt 1 cmd_id |> ignore;
-  let _ = Sqlite3.step stmt in
-  Sqlite3.finalize stmt |> ignore
+  let rc = Sqlite3.step stmt in
+  Sqlite3.finalize stmt |> ignore;
+  rc = Sqlite3.Rc.DONE && Sqlite3.changes db = 1
 
 (** Mark a command as done *)
 let mark_command_done tui_db cmd_id =
@@ -875,11 +879,45 @@ let get_batch_errors tui_db batch_id =
   Sqlite3.finalize stmt |> ignore;
   List.rev !errors
 
-(** Wait for batch completion with timeout *)
+(** Withdraw the commands of a batch that no TUI has claimed, and return how many there
+    were, or the reason the update did not go through. A command left pending would be
+    executed by whichever TUI opens the database next: a stale [q] would quit it, and a
+    caller that retried would have its commands applied twice. *)
+let cancel_pending_batch tui_db batch_id =
+  ensure_tables tui_db;
+  let db = tui_db.db in
+  let stmt =
+    Sqlite3.prepare db
+      {|UPDATE tui_commands
+        SET status = 'error', error_text = 'withdrawn: no TUI processed it in time',
+            processed_at = unixepoch()
+        WHERE batch_id = ? AND status = 'pending'|}
+  in
+  Sqlite3.bind_text stmt 1 batch_id |> ignore;
+  let rc = Sqlite3.step stmt in
+  Sqlite3.finalize stmt |> ignore;
+  match rc with
+  | Sqlite3.Rc.DONE -> Ok (Sqlite3.changes db)
+  | rc -> Error (Printf.sprintf "%s (%s)" (Sqlite3.errmsg db) (Sqlite3.Rc.to_string rc))
+
+(** Wait for batch completion with timeout. On a timeout the commands still pending are
+    withdrawn, see {!cancel_pending_batch}. *)
 let wait_for_batch tui_db batch_id ~timeout_sec =
   let start_time = Unix.gettimeofday () in
   let rec poll () =
-    if Unix.gettimeofday () -. start_time > timeout_sec then Error "Timeout waiting for batch"
+    if Unix.gettimeofday () -. start_time > timeout_sec then
+      let asking =
+        "Timeout waiting for batch: is a TUI running with --db-mode on this database?"
+      in
+      match cancel_pending_batch tui_db batch_id with
+      | Ok withdrawn ->
+          Error (Printf.sprintf "%s %d unprocessed command(s) withdrawn." asking withdrawn)
+      | Error reason ->
+          Error
+            (Printf.sprintf
+               "%s The unprocessed commands could NOT be withdrawn (%s): a TUI may still \
+                execute them."
+               asking reason)
     else if is_batch_complete tui_db batch_id then
       let errors = get_batch_errors tui_db batch_id in
       if errors = [] then Ok () else Error (Printf.sprintf "Batch had errors: %s"

@@ -392,6 +392,16 @@ let () =
           ~show_times:opts.show_times ~max_depth:opts.max_depth
           ~values_first_mode:opts.values_first_mode
     | Interactive ->
+        (* DB-backed mode: set up the state tables before anything reads the trace. Once
+           the read-only query connection has run a query, creating them fails with a disk
+           I/O error on a trace no client command has touched yet. *)
+        let tui_db =
+          if opts.db_mode then (
+            let tui_db = Minidebug_client.Tui_db.create db_path in
+            Minidebug_client.Tui_db.ensure_tables tui_db;
+            Some tui_db)
+          else None
+        in
         (* Create Query module for interactive mode *)
         let module Q = Minidebug_client.Query.Make (struct
           let db_path = db_path
@@ -399,8 +409,7 @@ let () =
         let initial_state = Minidebug_client.Interactive.initial_state (module Q) in
         let _term, command_stream, render_screen, output_size, finalize = Minidebug_tui.Tui.create_tui_callbacks () in
         if opts.db_mode then (
-          (* DB-backed mode: create TUI DB context and use run_with_db *)
-          let tui_db = Minidebug_client.Tui_db.create db_path in
+          let tui_db = Option.get tui_db in
           let db_callbacks = Minidebug_client.Tui_db.make_db_callbacks tui_db in
           Minidebug_client.Interactive.run_with_db (module Q) ~initial_state ~command_stream ~render_screen ~output_size ~finalize ~db_callbacks;
           Minidebug_client.Tui_db.close tui_db)
@@ -518,10 +527,18 @@ let () =
             | Error e -> Printf.eprintf "Failed to insert command '%s': %s\n" cmd e)
           commands;
         (* Wait for commands to be processed *)
-        (match Minidebug_client.Tui_db.wait_for_batch tui_db batch_id ~timeout_sec:10.0 with
+        let result =
+          Minidebug_client.Tui_db.wait_for_batch tui_db batch_id ~timeout_sec:10.0
+        in
+        Minidebug_client.Tui_db.close tui_db;
+        (match result with
         | Ok () -> Printf.printf "Commands processed successfully.\n"
-        | Error e -> Printf.eprintf "Error: %s\n" e);
-        Minidebug_client.Tui_db.close tui_db
+        | Error e ->
+            (* A failed or unprocessed batch is a failure to the caller, not only a
+               message. *)
+            Printf.eprintf "Error: %s\n" e;
+            Minidebug_cli.Cli.close client;
+            exit 1)
     | TuiStatus ->
         (* Show TUI status using atomic snapshot read for consistency *)
         let module Q = Minidebug_client.Query.Make (struct

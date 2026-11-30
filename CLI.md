@@ -626,6 +626,82 @@ These options work with multiple commands:
 - `--entry-ids`: Show scope IDs in output
 - `--values-first`: Result values become headers (cleaner output)
 
+## Using the Viewer from an AI Agent
+
+There are three ways for an agent to read a trace, lightest first. The MCP server of 3.1 was removed in 3.2.0; the first two replace it.
+
+### 1. One-shot commands (no session)
+
+Every command in the reference above except `interactive`/`tui` opens the database, answers and exits, so nothing has to be running. `search-tree`, `search-intersection`, `search-at-depth`, `show-subtree` and `get-ancestors` cover most analysis; add `--format=json` for structured output. Start here.
+
+To keep a response small: `--limit` and `--offset` page the results of `search-tree`, `search-subtree` and `search-intersection` only, and `--max-depth` bounds the trees printed by the search commands, `show-scope` and `show-subtree`.
+
+### 2. Stateful session through the TUI
+
+Use this when a cursor, expansions and searches should persist between calls, or when a person and an agent should look at the same view.
+
+A TUI started with `--db-mode` keeps its state in `tui_*` tables inside the trace database and executes the commands that clients queue there. Clients only read state and queue commands, so nothing happens unless that TUI process is running.
+
+Start the TUI in a terminal, or without one under a terminal multiplexer:
+
+```bash
+tmux new-session -d -s minidebug -x 120 -y 40 'minidebug_view trace.db tui --db-mode'
+```
+
+Then, from any other shell:
+
+| Command | What it does |
+| --- | --- |
+| `tui-status` | Prints the revision, cursor, toggles, and each search slot with its result count and `done` or `searching...` |
+| `tui-render` | Prints the whole expanded tree as text, with `>` on the cursor row. This is every visible item, not only the rows that fit on screen |
+| `tui-cmd <cmd> [<cmd>...]` | Queues the commands as one batch, one command per shell argument, and waits up to 10 seconds for the TUI to process them. Exit status 1 if any command failed or none was processed |
+
+```bash
+minidebug_view trace.db tui-cmd down enter      # move down, expand
+minidebug_view trace.db tui-cmd /loop           # start a search in the next slot
+minidebug_view trace.db tui-status              # Slot 1: regular [loop] - 44 results (done)
+minidebug_view trace.db tui-render
+minidebug_view trace.db tui-cmd q               # quit the TUI
+```
+
+Commands accepted by `tui-cmd`:
+
+- **Navigation:** `j`/`down`, `k`/`up`, `home`, `end`, `pgup`, `pgdn`, `u`, `d`, `scrollup`, `scrolldown`, and `click <n>` for the n-th visible item counting from 0. Quote it, since each shell argument is one command: `tui-cmd 'click 3'`
+- **Tree:** `enter`/`space` (expand, collapse, unfold an ellipsis), `f`/`fold`
+- **Search:** `/<pattern>`, `n`/`N` (next and previous match), `m`/`M` (next and previous highlight, which includes the ancestors of matches, expanding as needed), `Q<pattern>` (quiet path), `o` (search order)
+- **Other:** `g<scope_id>` (goto), `t` (times), `v` (values first), `esc`, `q`/`quit`
+
+Things to know:
+
+- **The database must be writable.** The state tables and SQLite's `-wal` and `-shm` files are written next to the trace. Otherwise the commands fail with `cannot set up the TUI state tables: attempt to write a readonly database`.
+- **With no TUI running**, `tui-cmd` waits its 10 seconds, withdraws the commands it queued so that a TUI started later does not execute them, prints `Error: Timeout waiting for batch: ...` and exits with status 1.
+- **An unknown command** prints `Error: Batch had errors: ... Unknown command: ...` and exits with status 1. The other commands of the batch are still executed.
+- **`tui-status` and `tui-render` read the last state written**, whether or not a TUI is still running; they cannot tell. On a trace no TUI has opened they print an empty state at revision 0.
+- **A search that ends without changing its result count**, such as one with no matches, can keep showing `searching...` until the state is next written. Send another command before concluding it is still running.
+- **`tui-cmd` returns when its commands are marked done; the new state is written just after**, as a separate step. If a read shows the same `revision` as before the command, read again.
+- **Several clients** can share one TUI; `--client-id=<id>` labels a client's commands in the queue.
+
+### 3. SQL directly
+
+A trace is an SQLite database, so `sqlite3` works on it. This is more work than the commands above; it pays off for aggregate questions they do not answer. Logged text is deduplicated into `value_atoms`, and `entries` refers to it by id:
+
+```bash
+# Which scopes were entered most often
+sqlite3 trace.db "SELECT m.value_content AS scope, COUNT(*) AS calls
+  FROM entries e JOIN value_atoms m ON m.value_id = e.message_value_id
+  WHERE e.child_scope_id IS NOT NULL AND e.entry_type IN ('diagn', 'debug', 'track')
+  GROUP BY 1 ORDER BY 2 DESC LIMIT 10;"
+
+# Entries whose message matches, with their logged value
+sqlite3 trace.db "SELECT e.scope_id, e.seq_id, m.value_content, d.value_content
+  FROM entries e
+  LEFT JOIN value_atoms m ON m.value_id = e.message_value_id
+  LEFT JOIN value_atoms d ON d.value_id = e.data_value_id
+  WHERE m.value_content LIKE '%loop%' LIMIT 20;"
+```
+
+A row of `entries` with a `child_scope_id` opens that scope; `entry_parents` gives each scope's parents. Large logged values are split into scopes of their own, with `entry_type` `value`, which is why the first query filters on the type. See `DATABASE_BACKEND.md` for the schema.
+
 ## LLM / Automation Use Cases
 
 ### Finding Error Root Causes

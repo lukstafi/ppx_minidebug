@@ -20,6 +20,9 @@
 - Fixed backward goto-highlight (`M`) to skip current highlight first
 - Fixed Windows symlink issue with database file resolution
 - Removed unnecessary `ALTER` statements in DB migration code
+- Fixed `minidebug_view <db> tui --db-mode` exiting at once with `no such table: tui_state` on a trace no client command had touched yet
+- `tui-cmd` now exits with status 1 when a command fails or no TUI processes the batch, and withdraws its commands on such a timeout instead of leaving them for the next TUI to execute
+- Errors while setting up the TUI state tables, such as a read-only trace, are reported instead of ignored
 - Fixed TUI highlights being skipped for scopes reachable through more than one parent (#84)
 - Fixed ToC files: not created at log level 0, truncated on `snapshot_every_sec` snapshots, and correct when the debug channel is stdout (PrintBox backend)
 - Fixed a type error when building with OCaml 5.5

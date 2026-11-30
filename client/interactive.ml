@@ -1861,7 +1861,9 @@ type pending_command = {
 type db_callbacks = {
   persist_state : view_state -> unit;
   poll_commands : unit -> pending_command list;
-  mark_processing : int -> unit;
+  mark_processing : int -> bool;
+      (** Claims the command; false when it is no longer pending, e.g. withdrawn by its
+          client, and must not be executed. *)
   mark_done : int -> unit;
   mark_error : int -> string -> unit;
 }
@@ -1874,8 +1876,7 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
     db_callbacks.persist_state state
   in
 
-  let process_db_command state pending_cmd ~height =
-    db_callbacks.mark_processing pending_cmd.cmd_id;
+  let process_claimed_db_command state pending_cmd ~height =
     match parse_command_string pending_cmd.command with
     | None ->
         db_callbacks.mark_error pending_cmd.cmd_id ("Unknown command: " ^ pending_cmd.command);
@@ -1895,6 +1896,13 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
           db_callbacks.mark_error pending_cmd.cmd_id
             (Printf.sprintf "Exception: %s" error_msg);
           Some state)
+  in
+  (* A command its client withdrew after a timeout is skipped, even when it was fetched
+     together with the rest of its batch before the withdrawal. *)
+  let process_db_command state pending_cmd ~height =
+    if db_callbacks.mark_processing pending_cmd.cmd_id then
+      process_claimed_db_command state pending_cmd ~height
+    else Some state
   in
 
   let rec loop state =
