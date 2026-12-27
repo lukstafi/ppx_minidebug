@@ -1872,7 +1872,14 @@ type db_callbacks = {
     after each change and polls for commands from tui_commands table. *)
 let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_screen
     ~output_size ~finalize ~db_callbacks =
+  (* Copy the flags before writing. A search finishing during the write must
+     still be noticed if the database received the old flag. *)
+  let completions state =
+    SlotMap.map (fun slot -> !(slot.completed_ref)) state.search_slots
+  in
+  let published = ref SlotMap.empty in
   let persist_state state =
+    published := completions state;
     db_callbacks.persist_state state
   in
 
@@ -1942,7 +1949,10 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
         in
         persist_state updated;
         updated)
-      else state
+      else (
+        if not (SlotMap.equal Bool.equal !published (completions state)) then
+          persist_state state;
+        state)
     in
 
     let width, height = output_size () in

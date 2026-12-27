@@ -71,6 +71,20 @@ CREATE TABLE tui_state (
 -- time, or make all writers use INSERT ... ON CONFLICT(id) DO UPDATE.
 ```
 
+### Server heartbeat
+
+```sql
+CREATE TABLE tui_heartbeat (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL,
+  last_seen INTEGER  -- Unix seconds, NULL after a clean quit
+);
+```
+
+The server publishes this row with each snapshot. Idle refreshes and the stop mark
+leave the snapshot revision unchanged. A 3.2.0 writer advances the state revision
+without updating this row, so readers only trust a matching revision.
+
 ### Visible Items Table
 
 ```sql

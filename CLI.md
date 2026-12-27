@@ -652,8 +652,8 @@ Then, from any other shell:
 
 | Command | What it does |
 | --- | --- |
-| `tui-status` | Prints the revision, cursor, toggles, and each search slot with its result count and `done` or `searching...` |
-| `tui-render` | Prints the whole expanded tree as text, with `>` on the cursor row. This is every visible item, not only the rows that fit on screen |
+| `tui-status` | Prints the TUI activity, revision, cursor, toggles, and each search slot with its result count and `done` or `searching...` |
+| `tui-render` | Prints the TUI activity and the whole expanded tree as text, with `>` on the cursor row. This is every visible item, not only the rows that fit on screen |
 | `tui-cmd <cmd> [<cmd>...]` | Queues the commands as one batch, one command per shell argument, and waits up to 10 seconds for the TUI to process them. Exit status 1 if any command failed or none was processed |
 
 ```bash
@@ -674,10 +674,14 @@ Commands accepted by `tui-cmd`:
 Things to know:
 
 - **The database must be writable.** The state tables and SQLite's `-wal` and `-shm` files are written next to the trace. Otherwise the commands fail with `cannot set up the TUI state tables: attempt to write a readonly database`.
-- **With no TUI running**, `tui-cmd` waits its 10 seconds, withdraws the commands it queued so that a TUI started later does not execute them, prints `Error: Timeout waiting for batch: ...` and exits with status 1.
+- **With no TUI running**, `tui-cmd` waits its 10 seconds, withdraws the commands it queued so that a TUI started later does not execute them, reports TUI activity in `Error: Timeout waiting for batch: ...` and exits with status 1.
 - **An unknown command** prints `Error: Batch had errors: ... Unknown command: ...` and exits with status 1. The other commands of the batch are still executed.
-- **`tui-status` and `tui-render` read the last state written**, whether or not a TUI is still running; they cannot tell. On a trace no TUI has opened they print an empty state at revision 0.
-- **A search that ends without changing its result count**, such as one with no matches, can keep showing `searching...` until the state is next written. Send another command before concluding it is still running.
+- **Before the first snapshot**, `tui-status` and `tui-render` print the command to start the TUI and exit 0. After that they show the last snapshot and a `TUI:` line.
+  - `running` means the loop reported activity within five seconds. It refreshes its heartbeat about once a second while idle, leaving the revision unchanged.
+  - `stopped` means the TUI quit cleanly.
+  - `no heartbeat since … UTC` gives the last sign of life. The TUI may have died or may be busy in a long command. Check again before starting another TUI.
+  - `unknown` means the snapshot has no matching heartbeat (for example, a 3.2.0 viewer wrote it) or the clock moved behind the heartbeat.
+- **Search completion** updates the revision and changes `searching...` to `done` even for zero matches. No extra command is needed.
 - **`tui-cmd` returns when its commands are marked done; the new state is written just after**, as a separate step. If a read shows the same `revision` as before the command, read again.
 - **Several clients** can share one TUI; `--client-id=<id>` labels a client's commands in the queue.
 

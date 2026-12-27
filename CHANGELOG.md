@@ -3,6 +3,7 @@
 ### Fixed
 
 - Prevent spurious unused-variable warnings on typed bindings when the compile-time log level or `%diagn` suppresses implicit value logs (#109).
+- The stateful CLI reports TUI activity and clean shutdown, shows how to start a missing session, and reports completed searches even when the result count stays unchanged (#116).
 
 # [3.2.0] -- 2026-11-30
 
