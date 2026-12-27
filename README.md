@@ -247,7 +247,7 @@ Control logging verbosity with compile-time and runtime log levels:
 (* Remove all logging code at compile time *)
 [%%global_debug_log_level 0]
 
-(* Only include level 2+ logs in compiled code *)
+(* Include value logs up to level 2 *)
 [%%global_debug_log_level 2]
 
 (* Read level from environment variable at compile time *)
@@ -259,6 +259,10 @@ Explicit log levels on extension points:
 let%debug2_sexp verbose_function (x : int) : int = ...  (* Only logged if level >= 2 *)
 let%debug1_sexp normal_function (x : int) : int = ...   (* Logged if level >= 1 *)
 ```
+
+At a positive compile-time level, higher-level `%track` scopes can remain in the
+generated code. Bindings used only to log their values are omitted along with
+those logs. The compiler still checks your own bindings for unused variables.
 
 ### Runtime filtering
 

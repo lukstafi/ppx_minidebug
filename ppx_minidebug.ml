@@ -222,12 +222,15 @@ let to_descr context ~loc ~descr_loc typ =
              {|ppx_minidebug: multiline log descriptions not allowed, found: "%s"|} descr
       else [%expr Some [%e A.estring ~loc:descr_loc.loc descr]]
 
+let omit_log context ~is_explicit ~log_level =
+  match (context.track_or_explicit, context.log_level, log_level) with
+  | `Diagn, _, _ when not is_explicit -> true
+  | _, Comptime c_ll, Comptime e_ll -> c_ll < e_ll
+  | _ -> false
+
 let check_comptime_log_level context ~is_explicit ~is_result:_ ~log_level exp thunk =
   let loc = exp.pexp_loc in
-  match (context.track_or_explicit, context.log_level, log_level) with
-  | `Diagn, _, _ when not is_explicit -> [%expr ()]
-  | _, Comptime c_ll, Comptime e_ll when c_ll < e_ll -> [%expr ()]
-  | _ -> thunk ()
+  if omit_log context ~is_explicit ~log_level then [%expr ()] else thunk ()
 
 (* *** The sexplib-based variant. *** *)
 let log_value_sexp context ~loc ~typ ?descr_loc ~is_explicit ~is_result ~log_level exp =
@@ -503,7 +506,7 @@ let rec has_unprintable_type typ =
   | Ptyp_tuple args | Ptyp_constr (_, args) -> List.exists has_unprintable_type args
   | _ -> false
 
-let bound_patterns ~alt_typ pat =
+let bound_patterns ?(bind_vars = true) ~alt_typ pat =
   let rec loop ?alt_typ pat =
     let loc = pat.ppat_loc in
     let typ, pat =
@@ -518,7 +521,10 @@ let bound_patterns ~alt_typ pat =
         (A.ppat_any ~loc, [])
     | Some typ, ({ ppat_desc = Ppat_var descr_loc | Ppat_alias (_, descr_loc); _ } as pat)
       ->
-        (A.ppat_var ~loc descr_loc, [ (descr_loc, pat, typ) ])
+        (* Keep the match structure, especially lazy patterns that force values
+           before the scope closes. Only the generated names depend on logging. *)
+        let binder = if bind_vars then A.ppat_var ~loc descr_loc else A.ppat_any ~loc in
+        (binder, [ (descr_loc, pat, typ) ])
     | ( Some { ptyp_desc = Ptyp_tuple typs; _ },
         { ppat_desc = Ppat_tuple pats; ppat_loc; _ } ) ->
         let pats, bindings =
@@ -1087,7 +1093,10 @@ let debug_binding context callback vb =
           callback nested exp
       | _ ->
           let alt_typ = Option.map (fun typ -> pick ~typ ?alt_typ:typ_b ()) typ in
-          let result, bound = bound_patterns ~alt_typ pat in
+          let bind_vars =
+            not (omit_log context ~is_explicit:false ~log_level:context.entry_log_level)
+          in
+          let result, bound = bound_patterns ~bind_vars ~alt_typ pat in
           if bound = [] && context.toplevel_kind = Nested then callback nested exp
           else
             let log_count_before = !global_log_count in

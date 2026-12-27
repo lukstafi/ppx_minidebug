@@ -460,6 +460,14 @@
   (pps ppx_minidebug ppx_sexp_conv)))
 
 (test
+ (name test_comptime_unused)
+ (modules test_comptime_unused)
+ (flags (:standard -w +26+27-33 -warn-error +26+27))
+ (libraries sexplib0 minidebug_db)
+ (preprocess
+  (pps ppx_minidebug ppx_sexp_conv)))
+
+(test
  (name test_comptime_log_level_rt_passing)
  (modules test_comptime_log_level_rt_passing)
  (libraries sexplib0 minidebug_db minidebug_cli)
