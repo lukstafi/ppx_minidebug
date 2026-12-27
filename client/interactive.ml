@@ -1869,9 +1869,10 @@ type db_callbacks = {
 }
 
 (** Main interactive loop with DB persistence for TUI server mode. Persists state to DB
-    after each change and polls for commands from tui_commands table. *)
-let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_screen
-    ~output_size ~finalize ~db_callbacks =
+    after each change and polls for commands from tui_commands table. [persist_final]
+    replaces the last write on quit so the server can mark that snapshot stopped. *)
+let run_with_db ?persist_final (module Q : Query.S) ~initial_state ~command_stream
+    ~render_screen ~output_size ~finalize ~db_callbacks =
   (* Copy the flags before writing. A search finishing during the write must
      still be noticed if the database received the old flag. *)
   let completions state =
@@ -1882,6 +1883,8 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
     published := completions state;
     db_callbacks.persist_state state
   in
+
+  let persist_final = Option.value persist_final ~default:persist_state in
 
   let process_claimed_db_command state pending_cmd ~height =
     match parse_command_string pending_cmd.command with
@@ -1930,9 +1933,13 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
             Hashtbl.replace new_result_counts slot new_count))
         state.search_slots;
 
-      if !search_changed then (
-        (* Search results changed - invalidate ellipsis and rebuild *)
-        let new_unfolded = EllipsisSet.empty in
+      let completed = completions state in
+      if !search_changed || not (SlotMap.equal Bool.equal !published completed) then (
+        (* Extract searches can replace highlights without changing their count.
+           Rebuild on completion too, preserving manually unfolded segments. *)
+        let new_unfolded =
+          if !search_changed then EllipsisSet.empty else state.unfolded_ellipsis
+        in
         let new_visible =
           build_visible_items state.query state.expanded
               ~expanded_values:state.expanded_values state.values_first
@@ -1947,12 +1954,10 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
             visible_items = new_visible;
           }
         in
-        persist_state updated;
+        published := completed;
+        db_callbacks.persist_state updated;
         updated)
-      else (
-        if not (SlotMap.equal Bool.equal !published (completions state)) then
-          persist_state state;
-        state)
+      else state
     in
 
     let width, height = output_size () in
@@ -1976,7 +1981,7 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
     match state_after_db_cmds with
     | None ->
         (* Quit was requested via DB command - persist last good state *)
-        persist_state last_good_state;
+        persist_final last_good_state;
         finalize ()
     | Some state_after_db ->
         (* Persist after DB commands if any were processed *)
@@ -1989,7 +1994,7 @@ let run_with_db (module Q : Query.S) ~initial_state ~command_stream ~render_scre
         | Some command -> (
             match handle_command state_after_db command ~height with
             | None ->
-                persist_state state_after_db;
+                persist_final state_after_db;
                 finalize ()
             | Some new_state ->
                 persist_state new_state;

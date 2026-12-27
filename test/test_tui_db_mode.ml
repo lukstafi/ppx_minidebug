@@ -35,7 +35,7 @@ let check_read_only db_path =
                 [ "tui-cmd"; "down" ] ]))
 
 let () =
-  let db_path = Filename.temp_file "tui" ".db" in
+  let db_path = Filename.temp_file "tui test " ".db" in
   let trace = In_channel.with_open_bin Sys.argv.(2) In_channel.input_all in
   Out_channel.with_open_bin db_path (fun ch -> output_string ch trace);
   check_read_only db_path;
@@ -44,7 +44,7 @@ let () =
       (fun command -> check_contains (fst (cli db_path [ command ] 0)) expected)
       [ "tui-status"; "tui-render" ]
   in
-  readers "Start TUI server first:";
+  readers ("Start TUI server first: minidebug_view " ^ Filename.quote db_path);
   let server = Db.create db_path in
   Db.ensure_tables server;
   let client = Db.create db_path in
@@ -61,10 +61,11 @@ let () =
   let module Q = Query.Make (struct let db_path = db_path end) in
   let initial_state = I.initial_state (module Q) in
   let run initial_state command_stream =
-    Db.with_server server (fun db_callbacks ->
-        I.run_with_db (module Q) ~initial_state ~command_stream ~db_callbacks
-          ~render_screen:(fun _ ~width:_ ~height:_ -> ())
-          ~output_size:(fun () -> (80, 24)) ~finalize:ignore)
+    I.run_with_db (module Q) ~initial_state ~command_stream
+      ~db_callbacks:(Db.make_db_callbacks server)
+      ~persist_final:(Db.persist_state_atomic ~stopped:true server)
+      ~render_screen:(fun _ ~width:_ ~height:_ -> ())
+      ~output_size:(fun () -> (80, 24)) ~finalize:ignore
   in
   (* Control the background completion without racing a real search domain. *)
   let completed_ref = ref false in
@@ -112,6 +113,16 @@ let () =
   Db.wait_for_batch client "quit" ~timeout_sec:1. |> Result.get_ok;
   readers "TUI: stopped";
   check_revision 4;
+
+  (* A locked writer must not make an idle poll wait out the five-second
+     busy timeout used for snapshot and command writes. *)
+  let callbacks = Db.make_db_callbacks server in
+  sql "BEGIN IMMEDIATE";
+  let start = Unix.gettimeofday () in
+  ignore (callbacks.poll_commands ());
+  let elapsed = Unix.gettimeofday () -. start in
+  sql "ROLLBACK";
+  if elapsed >= 4. then failwith "Idle heartbeat blocked on writer";
 
   (* A failed loop leaves its last beat to expire. *)
   let exception Interrupted in

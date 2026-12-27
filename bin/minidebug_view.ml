@@ -366,7 +366,8 @@ let show_tui_snapshot db_path title show =
   match state with
   | None ->
       Printf.printf "No TUI state found in database.\n";
-      Printf.printf "Start TUI server first: minidebug_view %s tui --db-mode\n" db_path
+      Printf.printf "Start TUI server first: minidebug_view %s tui --db-mode\n"
+        (Filename.quote db_path)
   | Some state ->
       Printf.printf "=== TUI %s (revision %d) ===\nTUI: %s\n" title revision server;
       show state items slots
@@ -426,9 +427,11 @@ let () =
         let _term, command_stream, render_screen, output_size, finalize = Minidebug_tui.Tui.create_tui_callbacks () in
         if opts.db_mode then (
           let tui_db = Option.get tui_db in
-          Minidebug_client.Tui_db.with_server tui_db (fun db_callbacks ->
-              Minidebug_client.Interactive.run_with_db (module Q) ~initial_state
-                ~command_stream ~render_screen ~output_size ~finalize ~db_callbacks);
+          let module Db = Minidebug_client.Tui_db in
+          Minidebug_client.Interactive.run_with_db (module Q) ~initial_state
+            ~command_stream ~render_screen ~output_size ~finalize
+            ~db_callbacks:(Db.make_db_callbacks tui_db)
+            ~persist_final:(Db.persist_state_atomic ~stopped:true tui_db);
           Minidebug_client.Tui_db.close tui_db)
         else
           Minidebug_client.Interactive.run (module Q) ~initial_state ~command_stream ~render_screen ~output_size ~finalize

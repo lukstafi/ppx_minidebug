@@ -230,13 +230,13 @@ let initialize_tui_tables db =
   exec
     "CREATE INDEX IF NOT EXISTS idx_tui_commands_by_batch ON tui_commands(batch_id, id)"
 
+let busy_timeout_ms = 5000
+
 (** Create a TUI database context *)
 let create db_path =
   let db = Sqlite3.db_open db_path in
-  Sqlite3.busy_timeout db 5000;
-  (* Enable WAL mode and busy timeout for concurrent access *)
+  Sqlite3.busy_timeout db busy_timeout_ms;
   Sqlite3.exec db "PRAGMA journal_mode=WAL" |> ignore;
-  Sqlite3.exec db "PRAGMA busy_timeout=5000" |> ignore;
   { db; tables_initialized = false }
 
 (** Ensure TUI tables are initialized *)
@@ -445,20 +445,25 @@ let write_search_results_in_txn db (slots : I.slot_map) =
 
 (** Write full TUI state atomically in a single transaction.
     This ensures revision increment and all dependent tables are consistent. *)
-let persist_state_atomic tui_db (state : I.view_state) =
+let persist_state_atomic ?(stopped = false) tui_db (state : I.view_state) =
   ensure_tables tui_db;
   let db = tui_db.db in
   (* Use IMMEDIATE to acquire write lock immediately, preventing read-committed races *)
-  Sqlite3.exec db "BEGIN IMMEDIATE" |> ignore;
+  Sqlite3.exec db "BEGIN IMMEDIATE" |> Sqlite3.Rc.check;
   (try
      write_state_in_txn db state;
      write_visible_items_in_txn db state.I.visible_items;
      write_search_results_in_txn db state.I.search_slots;
+     (* Publish the stop mark in the final snapshot so a later server's first
+        heartbeat cannot be overwritten by a delayed shutdown update. *)
+     let last_seen = if stopped then "NULL" else "unixepoch()" in
      Sqlite3.exec db
-       {|INSERT OR REPLACE INTO tui_heartbeat (id, revision, last_seen)
-         SELECT id, revision, unixepoch() FROM tui_state WHERE id = 1|}
+       (Printf.sprintf
+          {|INSERT OR REPLACE INTO tui_heartbeat (id, revision, last_seen)
+            SELECT id, revision, %s FROM tui_state WHERE id = 1|}
+          last_seen)
      |> Sqlite3.Rc.check;
-     Sqlite3.exec db "COMMIT" |> ignore
+     Sqlite3.exec db "COMMIT" |> Sqlite3.Rc.check
    with e ->
      Sqlite3.exec db "ROLLBACK" |> ignore;
      raise e)
@@ -983,8 +988,12 @@ let make_db_callbacks tui_db : I.db_callbacks =
     let now = Unix.gettimeofday () in
     if now < !last_beat || now -. !last_beat >= 1. then (
       (* A missed idle beat under contention should not interrupt the terminal. *)
-      Sqlite3.exec tui_db.db "UPDATE tui_heartbeat SET last_seen = unixepoch()"
-      |> ignore;
+      Sqlite3.busy_timeout tui_db.db 0;
+      Fun.protect
+        ~finally:(fun () -> Sqlite3.busy_timeout tui_db.db busy_timeout_ms)
+        (fun () ->
+          Sqlite3.exec tui_db.db "UPDATE tui_heartbeat SET last_seen = unixepoch()"
+          |> ignore);
       last_beat := now);
     let db_cmds = poll_pending_commands tui_db in
     List.map
@@ -1001,9 +1010,3 @@ let make_db_callbacks tui_db : I.db_callbacks =
   let mark_done = mark_command_done tui_db in
   let mark_error = mark_command_error tui_db in
   { I.persist_state; poll_commands; mark_processing; mark_done; mark_error }
-
-(** Only a normal return from the server loop marks a clean shutdown. *)
-let with_server tui_db run =
-  run (make_db_callbacks tui_db);
-  Sqlite3.exec tui_db.db "UPDATE tui_heartbeat SET last_seen = NULL"
-  |> Sqlite3.Rc.check
