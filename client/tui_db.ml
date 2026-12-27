@@ -147,14 +147,16 @@ let initialize_tui_tables db =
         quiet_path_input TEXT,
         goto_input TEXT,
         max_scope_id INTEGER NOT NULL DEFAULT 0,
-        updated_at REAL NOT NULL DEFAULT (unixepoch()),
+        updated_at REAL NOT NULL DEFAULT (strftime('%s','now')),
         expanded_scopes TEXT NOT NULL DEFAULT '[]',
         unfolded_ellipsis TEXT NOT NULL DEFAULT '[]',
         status_history TEXT NOT NULL DEFAULT '[]'
       )|};
 
-  (* Insert singleton row if not exists *)
-  exec "INSERT OR IGNORE INTO tui_state (id) VALUES (1)";
+  (* Older SQLite builds lack unixepoch(), including in the default for
+     updated_at on traces opened by 3.2.0. Supply the timestamp explicitly. *)
+  exec
+    "INSERT OR IGNORE INTO tui_state (id, updated_at) VALUES (1, strftime('%s','now'))";
 
   (* Older viewers advance the state revision without writing a heartbeat. *)
   exec
@@ -222,7 +224,7 @@ let initialize_tui_tables db =
         command TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending',
         error_text TEXT,
-        created_at REAL NOT NULL DEFAULT (unixepoch()),
+        created_at REAL NOT NULL DEFAULT (strftime('%s','now')),
         processed_at REAL
       )|};
   exec
@@ -280,7 +282,7 @@ let write_state_in_txn db (state : I.view_state) =
           quiet_path_input = ?,
           goto_input = ?,
           max_scope_id = ?,
-          updated_at = unixepoch(),
+          updated_at = strftime('%s','now'),
           expanded_scopes = ?,
           unfolded_ellipsis = ?,
           status_history = ?
@@ -385,7 +387,7 @@ let write_search_results_in_txn db (slots : I.slot_map) =
       {|INSERT INTO tui_search_slots
         (slot_number, search_type, search_term, search_path, extraction_path,
          display_text, completed, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())|}
+        VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%s','now'))|}
   in
 
   let result_stmt =
@@ -456,7 +458,7 @@ let persist_state_atomic ?(stopped = false) tui_db (state : I.view_state) =
      write_search_results_in_txn db state.I.search_slots;
      (* Publish the stop mark in the final snapshot so a later server's first
         heartbeat cannot be overwritten by a delayed shutdown update. *)
-     let last_seen = if stopped then "NULL" else "unixepoch()" in
+     let last_seen = if stopped then "NULL" else "strftime('%s','now')" in
      Sqlite3.exec db
        (Printf.sprintf
           {|INSERT OR REPLACE INTO tui_heartbeat (id, revision, last_seen)
@@ -703,7 +705,7 @@ let describe_server tui_db =
   ensure_tables tui_db;
   let stmt =
     Sqlite3.prepare tui_db.db
-      {|SELECT s.revision, h.id, unixepoch() - h.last_seen,
+      {|SELECT s.revision, h.id, strftime('%s','now') - h.last_seen,
                datetime(h.last_seen, 'unixepoch')
         FROM tui_state s LEFT JOIN tui_heartbeat h ON h.revision = s.revision
         WHERE s.id = 1|}
@@ -752,7 +754,7 @@ let insert_command tui_db ~client_id ?batch_id command =
   let stmt =
     Sqlite3.prepare db
       {|INSERT INTO tui_commands (client_id, batch_id, command, status, created_at)
-        VALUES (?, ?, ?, 'pending', unixepoch())|}
+        VALUES (?, ?, ?, 'pending', strftime('%s','now'))|}
   in
   Sqlite3.bind_text stmt 1 client_id |> ignore;
   (match batch_id with
@@ -840,7 +842,8 @@ let mark_command_done tui_db cmd_id =
   let db = tui_db.db in
   let stmt =
     Sqlite3.prepare db
-      "UPDATE tui_commands SET status = 'done', processed_at = unixepoch() WHERE id = ?"
+      {|UPDATE tui_commands SET status = 'done', processed_at = strftime('%s','now')
+        WHERE id = ?|}
   in
   Sqlite3.bind_int stmt 1 cmd_id |> ignore;
   let _ = Sqlite3.step stmt in
@@ -853,7 +856,7 @@ let mark_command_error tui_db cmd_id error_text =
   let stmt =
     Sqlite3.prepare db
       {|UPDATE tui_commands
-        SET status = 'error', error_text = ?, processed_at = unixepoch()
+        SET status = 'error', error_text = ?, processed_at = strftime('%s','now')
         WHERE id = ?|}
   in
   Sqlite3.bind_text stmt 1 error_text |> ignore;
@@ -935,7 +938,7 @@ let cancel_pending_batch tui_db batch_id =
     Sqlite3.prepare db
       {|UPDATE tui_commands
         SET status = 'error', error_text = 'withdrawn: no TUI processed it in time',
-            processed_at = unixepoch()
+            processed_at = strftime('%s','now')
         WHERE batch_id = ? AND status = 'pending'|}
   in
   Sqlite3.bind_text stmt 1 batch_id |> ignore;
@@ -993,7 +996,8 @@ let make_db_callbacks tui_db : I.db_callbacks =
       Fun.protect
         ~finally:(fun () -> Sqlite3.busy_timeout tui_db.db busy_timeout_ms)
         (fun () ->
-          Sqlite3.exec tui_db.db "UPDATE tui_heartbeat SET last_seen = unixepoch()"
+          Sqlite3.exec tui_db.db
+            "UPDATE tui_heartbeat SET last_seen = strftime('%s','now')"
           |> ignore);
       last_beat := now);
     let db_cmds = poll_pending_commands tui_db in

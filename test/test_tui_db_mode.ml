@@ -151,7 +151,7 @@ let () =
   let exception Interrupted in
   (try run initial_state (fun _ -> raise Interrupted) with Interrupted -> ());
   readers "TUI: running";
-  sql "UPDATE tui_heartbeat SET last_seen = unixepoch() + 3600";
+  sql "UPDATE tui_heartbeat SET last_seen = strftime('%s','now') + 3600";
   readers "heartbeat in the future";
   sql "UPDATE tui_heartbeat SET last_seen = 1";
   readers "no heartbeat since";
