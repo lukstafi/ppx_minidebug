@@ -60,7 +60,7 @@ CREATE TABLE tui_state (
   quiet_path_input TEXT,
   goto_input TEXT,
   max_scope_id INTEGER NOT NULL DEFAULT 0,
-  updated_at REAL NOT NULL DEFAULT (unixepoch()),
+  updated_at REAL NOT NULL DEFAULT (strftime('%s','now')),
   -- JSON-encoded complex state:
   expanded_scopes TEXT NOT NULL DEFAULT '[]',  -- JSON array of scope_ids
   unfolded_ellipsis TEXT NOT NULL DEFAULT '[]',  -- JSON array of [parent, start, end]
@@ -70,6 +70,21 @@ CREATE TABLE tui_state (
 -- NOTE: ensure the singleton row exists (id=1). Either INSERT it at table creation
 -- time, or make all writers use INSERT ... ON CONFLICT(id) DO UPDATE.
 ```
+
+### Server heartbeat
+
+```sql
+CREATE TABLE tui_heartbeat (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL,
+  last_seen INTEGER  -- Unix seconds, NULL after a clean quit
+);
+```
+
+The server publishes this row with each snapshot. Idle refreshes leave the revision
+unchanged. A clean quit publishes a final snapshot with a new revision and a NULL
+`last_seen`. A 3.2.0 writer advances the state revision
+without updating this row, so readers only trust a matching revision.
 
 ### Visible Items Table
 
@@ -107,8 +122,8 @@ CREATE TABLE tui_search_slots (
   extraction_path TEXT,  -- JSON array
   display_text TEXT,
   completed BOOLEAN NOT NULL DEFAULT 0,
-  started_at REAL,   -- unixepoch() when kicked off (nullable)
-  updated_at REAL,   -- unixepoch() when last updated (nullable)
+  started_at REAL,   -- strftime('%s','now') when kicked off (nullable)
+  updated_at REAL,   -- strftime('%s','now') when last updated (nullable)
   error_text TEXT    -- non-NULL iff the search failed / was canceled
 );
 
@@ -133,7 +148,7 @@ CREATE TABLE tui_commands (
   command TEXT NOT NULL,  -- e.g., "j", "/error", "g42", "m"
   status TEXT NOT NULL DEFAULT 'pending',  -- 'pending'|'processing'|'done'|'error'
   error_text TEXT,
-  created_at REAL NOT NULL DEFAULT (unixepoch()),
+  created_at REAL NOT NULL DEFAULT (strftime('%s','now')),
   processed_at REAL
 );
 

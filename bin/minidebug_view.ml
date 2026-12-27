@@ -355,6 +355,23 @@ let parse_args () =
       parse_rest rest;
       (db_path, !cmd_ref, !opts)
 
+let show_tui_snapshot db_path title show =
+  let module Db = Minidebug_client.Tui_db in
+  let module Q = Minidebug_client.Query.Make (struct let db_path = db_path end) in
+  let db = Db.create db_path in
+  let server, (revision, state, items, slots) =
+    Fun.protect ~finally:(fun () -> Db.close db) (fun () ->
+        Db.read_snapshot_with_server db (module Q))
+  in
+  match state with
+  | None ->
+      Printf.printf "No TUI state found in database.\n";
+      Printf.printf "Start TUI server first: minidebug_view %s tui --db-mode\n"
+        (Filename.quote db_path)
+  | Some state ->
+      Printf.printf "=== TUI %s (revision %d) ===\nTUI: %s\n" title revision server;
+      show state items slots
+
 let () =
   let db_path, cmd, opts = parse_args () in
 
@@ -410,8 +427,11 @@ let () =
         let _term, command_stream, render_screen, output_size, finalize = Minidebug_tui.Tui.create_tui_callbacks () in
         if opts.db_mode then (
           let tui_db = Option.get tui_db in
-          let db_callbacks = Minidebug_client.Tui_db.make_db_callbacks tui_db in
-          Minidebug_client.Interactive.run_with_db (module Q) ~initial_state ~command_stream ~render_screen ~output_size ~finalize ~db_callbacks;
+          let module Db = Minidebug_client.Tui_db in
+          Minidebug_client.Interactive.run_with_db (module Q) ~initial_state
+            ~command_stream ~render_screen ~output_size ~finalize
+            ~db_callbacks:(Db.make_db_callbacks tui_db)
+            ~persist_final:(Db.persist_state_atomic ~stopped:true tui_db);
           Minidebug_client.Tui_db.close tui_db)
         else
           Minidebug_client.Interactive.run (module Q) ~initial_state ~command_stream ~render_screen ~output_size ~finalize
@@ -472,21 +492,7 @@ let () =
           ~limit:opts.limit client
     | Export file -> Minidebug_cli.Cli.export_markdown client ~output_file:file
     | TuiRender ->
-        (* Render current TUI state from DB using atomic snapshot read *)
-        let module Q = Minidebug_client.Query.Make (struct
-          let db_path = db_path
-        end) in
-        let tui_db = Minidebug_client.Tui_db.create db_path in
-        (* Use read_snapshot for consistent read of all state *)
-        let (revision, basic_state_opt, visible_items, _search_slots) =
-          Minidebug_client.Tui_db.read_snapshot tui_db (module Q)
-        in
-        (match basic_state_opt with
-        | None ->
-            Printf.printf "No TUI state found in database.\n";
-            Printf.printf "Start TUI server first: minidebug_view %s tui --db-mode\n" db_path
-        | Some state ->
-            Printf.printf "=== TUI State (revision %d) ===\n" revision;
+        show_tui_snapshot db_path "State" (fun state visible_items _ ->
             Printf.printf "Cursor: %d | Scroll: %d | Items: %d\n"
               state.cursor state.scroll_offset (Array.length visible_items);
             Printf.printf "Times: %s | Values First: %s | Max Scope: %d\n"
@@ -514,8 +520,7 @@ let () =
                     Printf.printf "%s%s%s%s\n" cursor_mark indent expand_mark display_text
                 | Minidebug_client.Interactive.Ellipsis { hidden_count; start_seq_id; end_seq_id; _ } ->
                     Printf.printf "%s%s⋯ (%d hidden: seq %d-%d)\n" cursor_mark indent hidden_count start_seq_id end_seq_id)
-              visible_items);
-        Minidebug_client.Tui_db.close tui_db
+              visible_items)
     | TuiCmd commands ->
         (* Send commands to TUI server via DB queue *)
         let tui_db = Minidebug_client.Tui_db.create db_path in
@@ -540,20 +545,7 @@ let () =
             Minidebug_cli.Cli.close client;
             exit 1)
     | TuiStatus ->
-        (* Show TUI status using atomic snapshot read for consistency *)
-        let module Q = Minidebug_client.Query.Make (struct
-          let db_path = db_path
-        end) in
-        let tui_db = Minidebug_client.Tui_db.create db_path in
-        (* Use read_snapshot for consistent read of all state *)
-        let (revision, basic_state_opt, _visible_items, search_slots) =
-          Minidebug_client.Tui_db.read_snapshot tui_db (module Q)
-        in
-        (match basic_state_opt with
-        | None ->
-            Printf.printf "No TUI state found in database.\n"
-        | Some state ->
-            Printf.printf "=== TUI Status (revision %d) ===\n" revision;
+        show_tui_snapshot db_path "Status" (fun state _ search_slots ->
             Printf.printf "Cursor: %d | Scroll: %d | Max Scope: %d\n"
               state.cursor state.scroll_offset state.max_scope_id;
             Printf.printf "Times: %s | Values First: %s\n"
@@ -582,8 +574,7 @@ let () =
                      | S3 -> 3
                      | S4 -> 4)
                     slot.search_type term_display slot.result_count status)
-                search_slots);
-        Minidebug_client.Tui_db.close tui_db
+                search_slots)
     | Help ->
         print_endline usage_msg;
         exit 0

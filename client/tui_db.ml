@@ -147,14 +147,24 @@ let initialize_tui_tables db =
         quiet_path_input TEXT,
         goto_input TEXT,
         max_scope_id INTEGER NOT NULL DEFAULT 0,
-        updated_at REAL NOT NULL DEFAULT (unixepoch()),
+        updated_at REAL NOT NULL DEFAULT (strftime('%s','now')),
         expanded_scopes TEXT NOT NULL DEFAULT '[]',
         unfolded_ellipsis TEXT NOT NULL DEFAULT '[]',
         status_history TEXT NOT NULL DEFAULT '[]'
       )|};
 
-  (* Insert singleton row if not exists *)
-  exec "INSERT OR IGNORE INTO tui_state (id) VALUES (1)";
+  (* Older SQLite builds lack unixepoch(), including in the default for
+     updated_at on traces opened by 3.2.0. Supply the timestamp explicitly. *)
+  exec
+    "INSERT OR IGNORE INTO tui_state (id, updated_at) VALUES (1, strftime('%s','now'))";
+
+  (* Older viewers advance the state revision without writing a heartbeat. *)
+  exec
+    {|CREATE TABLE IF NOT EXISTS tui_heartbeat (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        revision INTEGER NOT NULL,
+        last_seen INTEGER
+      )|};
 
   (* Visible items table - flattened view of tree *)
   exec
@@ -214,7 +224,7 @@ let initialize_tui_tables db =
         command TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending',
         error_text TEXT,
-        created_at REAL NOT NULL DEFAULT (unixepoch()),
+        created_at REAL NOT NULL DEFAULT (strftime('%s','now')),
         processed_at REAL
       )|};
   exec
@@ -222,13 +232,13 @@ let initialize_tui_tables db =
   exec
     "CREATE INDEX IF NOT EXISTS idx_tui_commands_by_batch ON tui_commands(batch_id, id)"
 
+let busy_timeout_ms = 5000
+
 (** Create a TUI database context *)
 let create db_path =
   let db = Sqlite3.db_open db_path in
-  Sqlite3.busy_timeout db 5000;
-  (* Enable WAL mode and busy timeout for concurrent access *)
+  Sqlite3.busy_timeout db busy_timeout_ms;
   Sqlite3.exec db "PRAGMA journal_mode=WAL" |> ignore;
-  Sqlite3.exec db "PRAGMA busy_timeout=5000" |> ignore;
   { db; tables_initialized = false }
 
 (** Ensure TUI tables are initialized *)
@@ -272,7 +282,7 @@ let write_state_in_txn db (state : I.view_state) =
           quiet_path_input = ?,
           goto_input = ?,
           max_scope_id = ?,
-          updated_at = unixepoch(),
+          updated_at = strftime('%s','now'),
           expanded_scopes = ?,
           unfolded_ellipsis = ?,
           status_history = ?
@@ -377,7 +387,7 @@ let write_search_results_in_txn db (slots : I.slot_map) =
       {|INSERT INTO tui_search_slots
         (slot_number, search_type, search_term, search_path, extraction_path,
          display_text, completed, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())|}
+        VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%s','now'))|}
   in
 
   let result_stmt =
@@ -437,16 +447,25 @@ let write_search_results_in_txn db (slots : I.slot_map) =
 
 (** Write full TUI state atomically in a single transaction.
     This ensures revision increment and all dependent tables are consistent. *)
-let persist_state_atomic tui_db (state : I.view_state) =
+let persist_state_atomic ?(stopped = false) tui_db (state : I.view_state) =
   ensure_tables tui_db;
   let db = tui_db.db in
   (* Use IMMEDIATE to acquire write lock immediately, preventing read-committed races *)
-  Sqlite3.exec db "BEGIN IMMEDIATE" |> ignore;
+  Sqlite3.exec db "BEGIN IMMEDIATE" |> Sqlite3.Rc.check;
   (try
      write_state_in_txn db state;
      write_visible_items_in_txn db state.I.visible_items;
      write_search_results_in_txn db state.I.search_slots;
-     Sqlite3.exec db "COMMIT" |> ignore
+     (* Publish the stop mark in the final snapshot so a later server's first
+        heartbeat cannot be overwritten by a delayed shutdown update. *)
+     let last_seen = if stopped then "NULL" else "strftime('%s','now')" in
+     Sqlite3.exec db
+       (Printf.sprintf
+          {|INSERT OR REPLACE INTO tui_heartbeat (id, revision, last_seen)
+            SELECT id, revision, %s FROM tui_state WHERE id = 1|}
+          last_seen)
+     |> Sqlite3.Rc.check;
+     Sqlite3.exec db "COMMIT" |> Sqlite3.Rc.check
    with e ->
      Sqlite3.exec db "ROLLBACK" |> ignore;
      raise e)
@@ -681,24 +700,52 @@ let read_search_slots tui_db =
   Sqlite3.finalize stmt |> ignore;
   List.rev !slots
 
-(** Consistent snapshot read: reads all state under a single transaction.
-    Returns (revision, basic_state option, visible_items, search_slots).
-    Uses read-committed isolation - the transaction ensures all reads see the same snapshot. *)
-let read_snapshot tui_db (module Q : Q.S) =
+(** Describe the loop's last sign of life for the current snapshot. *)
+let describe_server tui_db =
+  ensure_tables tui_db;
+  let stmt =
+    Sqlite3.prepare tui_db.db
+      {|SELECT s.revision, h.id, strftime('%s','now') - h.last_seen,
+               datetime(h.last_seen, 'unixepoch')
+        FROM tui_state s LEFT JOIN tui_heartbeat h ON h.revision = s.revision
+        WHERE s.id = 1|}
+  in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt)) (fun () ->
+      match Sqlite3.step stmt with
+      | Sqlite3.Rc.ROW -> (
+          let col = Sqlite3.column stmt in
+          match (col 0, col 1, col 2) with
+          | INT 0L, _, _ -> "no TUI state yet. Start the TUI with --db-mode"
+          | _, NULL, _ -> "unknown (no heartbeat for this revision)"
+          | _, _, NULL -> "stopped"
+          | _, _, INT age when age < 0L -> "unknown (heartbeat in the future)"
+          | _, _, INT age when age <= 5L -> "running"
+          | _ ->
+              Printf.sprintf "no heartbeat since %s UTC (busy or no longer running)"
+                (Sqlite3.column_text stmt 3))
+      | _ -> "unknown")
+
+(** Read the server status and snapshot under the same transaction. *)
+let read_snapshot_with_server tui_db (module Q : Q.S) =
   ensure_tables tui_db;
   let db = tui_db.db in
   (* Start read transaction *)
   Sqlite3.exec db "BEGIN" |> ignore;
   (try
      let revision = read_revision tui_db in
-     let basic_state = read_basic_state tui_db in
+     let server = describe_server tui_db in
+     let basic_state = if revision = 0 then None else read_basic_state tui_db in
      let visible_items = read_visible_items tui_db (module Q) in
      let search_slots = read_search_slots tui_db in
      Sqlite3.exec db "COMMIT" |> ignore;
-     (revision, basic_state, visible_items, search_slots)
+     (server, (revision, basic_state, visible_items, search_slots))
    with e ->
      Sqlite3.exec db "ROLLBACK" |> ignore;
      raise e)
+
+(** Keep the original snapshot tuple for library callers. Revision zero has no
+    published state and returns [None] for the basic state. *)
+let read_snapshot tui_db query = snd (read_snapshot_with_server tui_db query)
 
 (** Insert a command into the queue *)
 let insert_command tui_db ~client_id ?batch_id command =
@@ -707,7 +754,7 @@ let insert_command tui_db ~client_id ?batch_id command =
   let stmt =
     Sqlite3.prepare db
       {|INSERT INTO tui_commands (client_id, batch_id, command, status, created_at)
-        VALUES (?, ?, ?, 'pending', unixepoch())|}
+        VALUES (?, ?, ?, 'pending', strftime('%s','now'))|}
   in
   Sqlite3.bind_text stmt 1 client_id |> ignore;
   (match batch_id with
@@ -795,7 +842,8 @@ let mark_command_done tui_db cmd_id =
   let db = tui_db.db in
   let stmt =
     Sqlite3.prepare db
-      "UPDATE tui_commands SET status = 'done', processed_at = unixepoch() WHERE id = ?"
+      {|UPDATE tui_commands SET status = 'done', processed_at = strftime('%s','now')
+        WHERE id = ?|}
   in
   Sqlite3.bind_int stmt 1 cmd_id |> ignore;
   let _ = Sqlite3.step stmt in
@@ -808,7 +856,7 @@ let mark_command_error tui_db cmd_id error_text =
   let stmt =
     Sqlite3.prepare db
       {|UPDATE tui_commands
-        SET status = 'error', error_text = ?, processed_at = unixepoch()
+        SET status = 'error', error_text = ?, processed_at = strftime('%s','now')
         WHERE id = ?|}
   in
   Sqlite3.bind_text stmt 1 error_text |> ignore;
@@ -890,7 +938,7 @@ let cancel_pending_batch tui_db batch_id =
     Sqlite3.prepare db
       {|UPDATE tui_commands
         SET status = 'error', error_text = 'withdrawn: no TUI processed it in time',
-            processed_at = unixepoch()
+            processed_at = strftime('%s','now')
         WHERE batch_id = ? AND status = 'pending'|}
   in
   Sqlite3.bind_text stmt 1 batch_id |> ignore;
@@ -906,10 +954,13 @@ let wait_for_batch tui_db batch_id ~timeout_sec =
   let start_time = Unix.gettimeofday () in
   let rec poll () =
     if Unix.gettimeofday () -. start_time > timeout_sec then
-      let asking =
-        "Timeout waiting for batch: is a TUI running with --db-mode on this database?"
+      let withdrawal = cancel_pending_batch tui_db batch_id in
+      (* A failed status lookup must not hide the outcome of withdrawal. *)
+      let server =
+        try describe_server tui_db with Sqlite3.Error _ -> "unknown"
       in
-      match cancel_pending_batch tui_db batch_id with
+      let asking = "Timeout waiting for batch: TUI: " ^ server ^ "." in
+      match withdrawal with
       | Ok withdrawn ->
           Error (Printf.sprintf "%s %d unprocessed command(s) withdrawn." asking withdrawn)
       | Error reason ->
@@ -932,10 +983,23 @@ let wait_for_batch tui_db batch_id ~timeout_sec =
     Converts Tui_db pending_command to Interactive.pending_command.
     Uses persist_state_atomic for atomic snapshot writes. *)
 let make_db_callbacks tui_db : I.db_callbacks =
+  let last_beat = ref 0. in
   let persist_state state =
-    persist_state_atomic tui_db state
+    persist_state_atomic tui_db state;
+    last_beat := Unix.gettimeofday ()
   in
   let poll_commands () =
+    let now = Unix.gettimeofday () in
+    if now < !last_beat || now -. !last_beat >= 1. then (
+      (* A missed idle beat under contention should not interrupt the terminal. *)
+      Sqlite3.busy_timeout tui_db.db 0;
+      Fun.protect
+        ~finally:(fun () -> Sqlite3.busy_timeout tui_db.db busy_timeout_ms)
+        (fun () ->
+          Sqlite3.exec tui_db.db
+            "UPDATE tui_heartbeat SET last_seen = strftime('%s','now')"
+          |> ignore);
+      last_beat := now);
     let db_cmds = poll_pending_commands tui_db in
     List.map
       (fun db_cmd ->

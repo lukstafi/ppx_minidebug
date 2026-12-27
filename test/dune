@@ -739,3 +739,10 @@
  (alias runtest)
  (action
   (diff debugger_snapshot_toc.expected.log debugger_snapshot_toc.log)))
+
+(test
+ (name test_tui_db_mode)
+ (modules test_tui_db_mode)
+ (libraries minidebug_client unix sqlite3 re)
+ (action
+  (run %{test} %{dep:../bin/minidebug_view.exe} %{dep:debugger_ellipsis_1.db})))
