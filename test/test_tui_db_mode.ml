@@ -114,6 +114,29 @@ let () =
   readers "TUI: stopped";
   check_revision 4;
 
+  (* An extract search can replace its only highlight during a keypress.
+     The first root is always visible, the target is inside an ellipsis. *)
+  let roots = Q.get_root_entries ~with_values:false in
+  let key (entry : Query.entry) = (entry.scope_id, entry.seq_id) in
+  let first = key (List.hd roots) in
+  let target = List.find (fun e -> e.Query.message = "target_entry") roots |> key in
+  let render () = fst (cli db_path [ "tui-render" ] 0) in
+  completed_ref := false;
+  Hashtbl.replace counts S1 1;
+  Hashtbl.add slot.results first true;
+  run searching (fun _ ->
+      if !completed_ref then (
+        status "1 results (done)";
+        check_contains (render ()) "target_entry";
+        Some I.Quit)
+      else (
+        if Re.execp (Re.compile (Re.str "target_entry")) (render ()) then
+          failwith "Target already visible before the highlight moved";
+        Hashtbl.remove slot.results first;
+        Hashtbl.add slot.results target true;
+        completed_ref := true;
+        Some (I.Navigate `Down)));
+
   (* A locked writer must not make an idle poll wait out the five-second
      busy timeout used for snapshot and command writes. *)
   let callbacks = Db.make_db_callbacks server in

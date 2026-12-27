@@ -741,7 +741,8 @@ let read_snapshot_with_server tui_db (module Q : Q.S) =
      Sqlite3.exec db "ROLLBACK" |> ignore;
      raise e)
 
-(** Read a consistent snapshot. Revision zero has no published state. *)
+(** Keep the original snapshot tuple for library callers. Revision zero has no
+    published state and returns [None] for the basic state. *)
 let read_snapshot tui_db query = snd (read_snapshot_with_server tui_db query)
 
 (** Insert a command into the queue *)

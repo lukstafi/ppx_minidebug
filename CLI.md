@@ -679,7 +679,7 @@ Things to know:
 - **Before the first snapshot**, `tui-status` and `tui-render` print the command to start the TUI and exit 0. After that they show the last snapshot and a `TUI:` line.
   - `running` means the loop reported activity within five seconds. It refreshes its heartbeat about once a second while idle, leaving the revision unchanged.
   - `stopped` means the TUI quit cleanly.
-  - `no heartbeat since … UTC` gives the last sign of life. The TUI may have died or may be busy in a long command. Check again before starting another TUI.
+  - `no heartbeat since … UTC` gives the last sign of life. The TUI may have died, a long command may be running, or another writer may be holding the database lock. Check again before starting another TUI.
   - `unknown` means the snapshot has no matching heartbeat (for example, a 3.2.0 viewer wrote it) or the clock moved behind the heartbeat.
 - **Search completion** updates the revision and changes `searching...` to `done` even for zero matches. No extra command is needed.
 - **`tui-cmd` returns when its commands are marked done; the new state is written just after**, as a separate step. If a read shows the same `revision` as before the command, read again.

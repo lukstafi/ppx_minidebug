@@ -1873,19 +1873,6 @@ type db_callbacks = {
     replaces the last write on quit so the server can mark that snapshot stopped. *)
 let run_with_db ?persist_final (module Q : Query.S) ~initial_state ~command_stream
     ~render_screen ~output_size ~finalize ~db_callbacks =
-  (* Copy the flags before writing. A search finishing during the write must
-     still be noticed if the database received the old flag. *)
-  let completions state =
-    SlotMap.map (fun slot -> !(slot.completed_ref)) state.search_slots
-  in
-  let published = ref SlotMap.empty in
-  let persist_state state =
-    published := completions state;
-    db_callbacks.persist_state state
-  in
-
-  let persist_final = Option.value persist_final ~default:persist_state in
-
   let process_claimed_db_command state pending_cmd ~height =
     match parse_command_string pending_cmd.command with
     | None ->
@@ -1915,26 +1902,23 @@ let run_with_db ?persist_final (module Q : Query.S) ~initial_state ~command_stre
     else Some state
   in
 
-  let rec loop state =
-    (* Check if any search results have changed *)
-    let state_with_updated_searches =
+  let published = ref SlotMap.empty in
+  let publish ?(persist = db_callbacks.persist_state) ~force state =
+    (* An input event can be the first observer of completion. Check before
+       every write and distinguish a new search reusing a completed slot. *)
+    let completed = SlotMap.filter (fun _ s -> !(s.completed_ref)) state.search_slots in
+    let refreshed =
       let search_changed = ref false in
       let new_result_counts = Hashtbl.copy state.search_result_counts in
       SlotMap.iter
         (fun slot search_slot ->
           let new_count = Hashtbl.length search_slot.results in
-          let old_count =
-            match Hashtbl.find_opt state.search_result_counts slot with
-            | Some c -> c
-            | None -> -1
-          in
-          if new_count <> old_count then (
+          if Hashtbl.find_opt state.search_result_counts slot <> Some new_count then (
             search_changed := true;
             Hashtbl.replace new_result_counts slot new_count))
         state.search_slots;
 
-      let completed = completions state in
-      if !search_changed || not (SlotMap.equal Bool.equal !published completed) then (
+      if !search_changed || not (SlotMap.equal ( == ) !published completed) then (
         (* Extract searches can replace highlights without changing their count.
            Rebuild on completion too, preserving manually unfolded segments. *)
         let new_unfolded =
@@ -1946,20 +1930,31 @@ let run_with_db ?persist_final (module Q : Query.S) ~initial_state ~command_stre
             ~search_slots:state.search_slots ~current_slot:state.current_slot
             ~unfolded_ellipsis:new_unfolded
         in
-        let updated =
-          {
-            state with
-            search_result_counts = new_result_counts;
-            unfolded_ellipsis = new_unfolded;
-            visible_items = new_visible;
-          }
-        in
-        published := completed;
-        db_callbacks.persist_state updated;
-        updated)
+        {
+          state with
+          search_result_counts = new_result_counts;
+          unfolded_ellipsis = new_unfolded;
+          visible_items = new_visible;
+        })
       else state
     in
-
+    if force || refreshed != state then (
+      (* A search finishing during this write belongs to the next snapshot. *)
+      let search_slots =
+        SlotMap.mapi
+          (fun key slot -> { slot with completed_ref = ref (SlotMap.mem key completed) })
+          refreshed.search_slots
+      in
+      persist { refreshed with search_slots };
+      published := completed);
+    refreshed
+  in
+  let finish state =
+    ignore (publish ?persist:persist_final ~force:true state);
+    finalize ()
+  in
+  let rec loop ~changed state =
+    let state_with_updated_searches = publish ~force:changed state in
     let width, height = output_size () in
 
     (* First, process any pending commands from DB.
@@ -1979,13 +1974,13 @@ let run_with_db ?persist_final (module Q : Query.S) ~initial_state ~command_stre
     in
 
     match state_after_db_cmds with
-    | None ->
-        (* Quit was requested via DB command - persist last good state *)
-        persist_final last_good_state;
-        finalize ()
+    | None -> finish last_good_state
     | Some state_after_db ->
-        (* Persist after DB commands if any were processed *)
-        if state_after_db != state_with_updated_searches then persist_state state_after_db;
+        let state_after_db =
+          if state_after_db != state_with_updated_searches then
+            publish ~force:true state_after_db
+          else state_after_db
+        in
 
         render_screen state_after_db ~width ~height;
 
@@ -1993,17 +1988,8 @@ let run_with_db ?persist_final (module Q : Query.S) ~initial_state ~command_stre
         (match command_stream state_after_db with
         | Some command -> (
             match handle_command state_after_db command ~height with
-            | None ->
-                persist_final state_after_db;
-                finalize ()
-            | Some new_state ->
-                persist_state new_state;
-                loop new_state)
-        | None ->
-            (* Timeout - just redraw to update search status *)
-            loop state_after_db)
+            | None -> finish state_after_db
+            | Some new_state -> loop ~changed:true new_state)
+        | None -> loop ~changed:false state_after_db)
   in
-
-  (* Persist initial state *)
-  persist_state initial_state;
-  loop initial_state
+  loop ~changed:true initial_state

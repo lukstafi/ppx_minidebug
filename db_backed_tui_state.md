@@ -81,8 +81,9 @@ CREATE TABLE tui_heartbeat (
 );
 ```
 
-The server publishes this row with each snapshot. Idle refreshes and the stop mark
-leave the snapshot revision unchanged. A 3.2.0 writer advances the state revision
+The server publishes this row with each snapshot. Idle refreshes leave the revision
+unchanged. A clean quit publishes a final snapshot with a new revision and a NULL
+`last_seen`. A 3.2.0 writer advances the state revision
 without updating this row, so readers only trust a matching revision.
 
 ### Visible Items Table

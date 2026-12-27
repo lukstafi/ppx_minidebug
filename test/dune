@@ -745,4 +745,4 @@
  (modules test_tui_db_mode)
  (libraries minidebug_client unix sqlite3 re)
  (action
-  (run %{test} %{dep:../bin/minidebug_view.exe} %{dep:debugger_sexp_1.db})))
+  (run %{test} %{dep:../bin/minidebug_view.exe} %{dep:debugger_ellipsis_1.db})))
