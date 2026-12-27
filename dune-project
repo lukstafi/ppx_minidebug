@@ -30,6 +30,7 @@
   (ocaml
    (>= 5.3.0))
   dune
+  ; Users of %debug_sexp and %debug_show rely on these rewriters being installed.
   ppx_deriving
   (ppx_sexp_conv
    (>= v0.17.1))
@@ -57,7 +58,9 @@
   (thread-local-storage
    (>= 0.2))
   (mdx
-   (>= 2.5.0))
+   (and
+    :with-test
+    (>= 2.5.0)))
   sqlite3
   (notty-community
    (>= 0.2.4))

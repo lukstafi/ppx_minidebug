@@ -28,7 +28,7 @@ depends: [
   "ppx_expect" {with-test & >= "v0.9.0"}
   "odoc" {with-doc}
   "thread-local-storage" {>= "0.2"}
-  "mdx" {>= "2.5.0"}
+  "mdx" {with-test & >= "2.5.0"}
   "sqlite3"
   "notty-community" {>= "0.2.4"}
   "uutf"
