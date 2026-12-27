@@ -4,6 +4,7 @@
 
 - Prevent spurious unused-variable warnings on typed bindings when the compile-time log level or `%diagn` suppresses implicit value logs (#109).
 - The stateful CLI reports TUI activity and clean shutdown, shows how to start a missing session, and reports completed searches even when the result count stays unchanged (#116).
+- Fix keyboard input in the TUI's goto-scope prompt so users can type a scope ID and confirm or cancel (#113).
 
 # [3.2.0] -- 2026-11-30
 

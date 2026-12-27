@@ -600,7 +600,7 @@ minidebug_view trace.db interactive
 **Goto Command (v3.2.0+):**
 - Press `g` to enter goto mode
 - Type a scope ID (digits only, e.g., `2093`)
-- Press Enter to jump to that scope
+- Press Enter to jump to that scope, Backspace to delete a digit, or Esc to cancel
 - The TUI will:
   1. Expand all ancestor scopes to make the path visible
   2. Position cursor at the target scope header if visible

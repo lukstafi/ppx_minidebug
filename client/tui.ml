@@ -507,20 +507,65 @@ let render_screen state ~width ~height =
 
   NI.vcat [ header; content; footer ]
 
-(** Handle key events - converts Notty keys to commands and delegates to handle_command *)
-let parse_key state event =
-  (* Convert Notty key events to commands, prioritizing input modes *)
+(** Check whether an input prompt is open. *)
+let prompt_active ~goto_input ~quiet_path_input ~search_input =
+  Option.is_some goto_input || Option.is_some quiet_path_input
+  || Option.is_some search_input
+
+(** Translate a Notty key to a prompt or navigation command. *)
+let parse_key ~in_prompt (key : Unescape.key) : I.command option =
+  (* A terminal that does not translate carriage return to line feed (stty -icrnl)
+     delivers Enter as CR, which released notty-community decodes as Ctrl+M. *)
+  let key : Unescape.key =
+    match key with
+    | `ASCII 'M', mods when List.mem `Ctrl mods -> (`Enter, [])
+    | _ -> key
+  in
+  if in_prompt then
+    match key with
+    | `Escape, _ -> Some InputEscape
+    | `Enter, _ -> Some InputEnter
+    | `Backspace, _ -> Some InputBackspace
+    | `ASCII c, _ when c >= ' ' && c <= '~' -> Some (InputChar c)
+    | _ -> None
+  else
+    match key with
+    | `ASCII 'q', _ | `Escape, _ -> Some Quit
+    | `ASCII '/', _ -> Some (BeginSearch None)
+    | `ASCII 'Q', _ -> Some (BeginQuietPath None)
+    | `ASCII 'g', _ -> Some (BeginGoto None)
+    | `Arrow `Up, _ | `ASCII 'k', _ -> Some (Navigate `Up)
+    | `Arrow `Down, _ | `ASCII 'j', _ -> Some (Navigate `Down)
+    | `Home, _ -> Some (Navigate `Home)
+    | `End, _ -> Some (Navigate `End)
+    | `Enter, _ | `ASCII ' ', _ -> Some ToggleExpansion
+    | `ASCII 'f', _ -> Some Fold
+    | `ASCII 't', _ -> Some ToggleTimes
+    | `ASCII 'v', _ -> Some ToggleValues
+    | `ASCII 'o', _ -> Some ToggleSearchOrder
+    | `Page `Up, _ -> Some (Navigate `PageUp)
+    | `Page `Down, _ -> Some (Navigate `PageDown)
+    | `ASCII 'u', _ -> Some (Navigate `QuarterUp)
+    | `ASCII 'd', _ -> Some (Navigate `QuarterDown)
+    | `ASCII 'n', _ -> Some SearchNext
+    | `ASCII 'N', _ -> Some SearchPrev
+    | `ASCII 'm', _ -> Some GotoNextHighlight
+    | `ASCII 'M', _ -> Some GotoPrevHighlight
+    | _ -> None
+
+(** Convert a terminal event to a command. An open prompt captures keys and ignores
+    mouse input. *)
+let parse_event state event =
+  let in_prompt =
+    prompt_active ~goto_input:state.I.goto_input ~quiet_path_input:state.quiet_path_input
+      ~search_input:state.search_input
+  in
   match event with
   | None -> None
   | Some (`Resize _) -> None
   | Some `End -> Some I.Quit
   | Some (`Mouse (event, (_x, y), _mods)) ->
-      (* Ignore mouse in any input mode *)
-      if
-        Option.is_some state.I.quiet_path_input
-        || Option.is_some state.I.search_input
-        || Option.is_some state.I.goto_input
-      then None
+      if in_prompt then None
       else (
         let header_height = 2 in
         match event with
@@ -539,60 +584,11 @@ let parse_key state event =
         | `Press (`Scroll `Down) -> Some (I.ScrollDown 3)
         | _ -> None)
   | Some (`Paste _) -> None
-  | Some (`Key (key : Unescape.key)) -> (
-      (* A terminal that does not translate carriage return to line feed (stty -icrnl)
-         delivers Enter as CR, which released notty-community decodes as Ctrl+M. *)
-      let key : Unescape.key =
-        match key with
-        | `ASCII 'M', mods when List.mem `Ctrl mods -> (`Enter, [])
-        | _ -> key
-      in
-      match state.I.quiet_path_input with
-      | Some _ -> (
-          match key with
-          | `Escape, _ -> Some I.InputEscape
-          | `Enter, _ -> Some InputEnter
-          | `Backspace, _ -> Some InputBackspace
-          | `ASCII c, _ when c >= ' ' && c <= '~' -> Some (InputChar c)
-          | _ -> None)
-      | None -> (
-          match state.search_input with
-          | Some _ -> (
-              match key with
-              | `Escape, _ -> Some InputEscape
-              | `Enter, _ -> Some InputEnter
-              | `Backspace, _ -> Some InputBackspace
-              | `ASCII c, _ when c >= ' ' && c <= '~' -> Some (InputChar c)
-              | _ -> None)
-          | None -> (
-              (* Normal navigation mode *)
-              match key with
-              | `ASCII 'q', _ | `Escape, _ -> Some Quit
-              | `ASCII '/', _ -> Some (BeginSearch None)
-              | `ASCII 'Q', _ -> Some (BeginQuietPath None)
-              | `ASCII 'g', _ -> Some (BeginGoto None)
-              | `Arrow `Up, _ | `ASCII 'k', _ -> Some (Navigate `Up)
-              | `Arrow `Down, _ | `ASCII 'j', _ -> Some (Navigate `Down)
-              | `Home, _ -> Some (Navigate `Home)
-              | `End, _ -> Some (Navigate `End)
-              | `Enter, _ | `ASCII ' ', _ -> Some ToggleExpansion
-              | `ASCII 'f', _ -> Some Fold
-              | `ASCII 't', _ -> Some ToggleTimes
-              | `ASCII 'v', _ -> Some ToggleValues
-              | `ASCII 'o', _ -> Some ToggleSearchOrder
-              | `Page `Up, _ -> Some (Navigate `PageUp)
-              | `Page `Down, _ -> Some (Navigate `PageDown)
-              | `ASCII 'u', _ -> Some (Navigate `QuarterUp)
-              | `ASCII 'd', _ -> Some (Navigate `QuarterDown)
-              | `ASCII 'n', _ -> Some SearchNext
-              | `ASCII 'N', _ -> Some SearchPrev
-              | `ASCII 'm', _ -> Some GotoNextHighlight
-              | `ASCII 'M', _ -> Some GotoPrevHighlight
-              | _ -> None)))
+  | Some (`Key key) -> parse_key ~in_prompt key
 
 let create_tui_callbacks () =
   let term = Term.create ~mouse:true () in
-  let command_stream state = parse_key state @@ event_with_timeout term 0.2 in
+  let command_stream state = parse_event state @@ event_with_timeout term 0.2 in
   let finalize () = Term.release term in
   let render_screen state ~width ~height =
     let image = render_screen state ~width ~height in

@@ -720,6 +720,11 @@
  (action
   (diff debugger_auto_runtime.expected.log debugger_auto_runtime.log)))
 
+(test
+ (name test_tui_keys)
+ (modules test_tui_keys)
+ (libraries minidebug_tui minidebug_client notty-community))
+
 (executable
  (name test_snapshot_toc)
  (modules test_snapshot_toc)
