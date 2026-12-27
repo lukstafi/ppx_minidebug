@@ -2,7 +2,7 @@
 
 ### Fixed
 
-- Prevent spurious unused-variable warnings on typed bindings when the compile-time log level filters out their value logs (#109).
+- Prevent spurious unused-variable warnings on typed bindings when the compile-time log level or `%diagn` suppresses implicit value logs (#109).
 
 # [3.2.0] -- 2026-11-30
 

@@ -37,7 +37,8 @@ let%debug6_sexp total : int =
   [%log5 "sum"];
   sum (Some 1)
 
-let%diagn7_sexp answer : int =
+(* At the cutoff, only %diagn suppresses the implicit result log. *)
+let%diagn5_sexp answer : int =
   [%log5 "total"];
   total
 
