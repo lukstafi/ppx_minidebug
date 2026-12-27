@@ -16,7 +16,9 @@ Version 3.0.0 transitions from static file generation (PrintBox/Flushing) to dat
 - **No file I/O in production**: With `[%%global_debug_log_level 0]`, PPX generates no runtime calls at all
 
 ## Build & Test Commands
+- Install development dependencies, including `mdx`: `opam install . --deps-only --with-test`
 - Build project: `dune build`
+- Build only the installable package: `dune build -p ppx_minidebug @install`
 - Install development version: `opam install .`
 - Run all tests: `dune runtest`
 - Promote new test expectations: `dune promote`

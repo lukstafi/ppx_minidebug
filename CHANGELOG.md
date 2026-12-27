@@ -1,5 +1,9 @@
 # [Unreleased]
 
+### Changed
+
+- Require `mdx` only when installing test dependencies (#117).
+
 ### Fixed
 
 - Prevent spurious unused-variable warnings on typed bindings when the compile-time log level or `%diagn` suppresses implicit value logs (#109).

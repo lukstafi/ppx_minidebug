@@ -32,7 +32,7 @@ ppx_minidebug 3.0.0 is a major release that introduces a new database backend, r
 
 Take a look at {{: https://github.com/dariusf/ppx_debug} [ppx_debug]} which has complementary strengths!
 
-Try [opam install ppx_minidebug] to install from the opam repository. To install the development version of [ppx_minidebug], download it with e.g. [gh repo clone lukstafi/ppx_minidebug; cd ppx_minidebug] and then [dune build; opam install .].
+Try [opam install ppx_minidebug] to install from the opam repository. To install the development version of [ppx_minidebug], clone [lukstafi/ppx_minidebug] and run [opam install .] from the checkout. For a full [dune build] or [dune runtest], first run [opam install . --deps-only --with-test] to install the development dependencies, including [mdx].
 
 To use [ppx_minidebug] in a Dune project, add/modify these stanzas: [(preprocess (pps ... ppx_minidebug))], and [(libraries ... ppx_minidebug.runtime)].
 
