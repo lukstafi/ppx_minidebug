@@ -8,6 +8,7 @@ jobs:
   run:
     name: Build
     strategy:
+      fail-fast: false
       matrix:
         os:
           - ubuntu-latest

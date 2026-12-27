@@ -1,0 +1,22 @@
+name: base watch
+
+# The shared watcher reads main's standing push CI verdict. Unattended runs can open
+# or update an issue in this repository. Manual dispatch previews the verdict.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+jobs:
+  watch:
+    uses: lukstafi/ludics/.github/workflows/base-watch-reusable.yml@main
+    with:
+      branch: main
+    permissions:
+      contents: read
+      actions: read
+      issues: write
