@@ -507,9 +507,13 @@ let render_screen state ~width ~height =
 
   NI.vcat [ header; content; footer ]
 
-(** Translate a Notty key using the active prompt, if any. *)
-let parse_key ?goto_input ?quiet_path_input ?search_input (key : Unescape.key) :
-    I.command option =
+(** Check whether an input prompt is open. *)
+let prompt_active ~goto_input ~quiet_path_input ~search_input =
+  Option.is_some goto_input || Option.is_some quiet_path_input
+  || Option.is_some search_input
+
+(** Translate a Notty key to a prompt or navigation command. *)
+let parse_key ~in_prompt (key : Unescape.key) : I.command option =
   (* A terminal that does not translate carriage return to line feed (stty -icrnl)
      delivers Enter as CR, which released notty-community decodes as Ctrl+M. *)
   let key : Unescape.key =
@@ -517,14 +521,12 @@ let parse_key ?goto_input ?quiet_path_input ?search_input (key : Unescape.key) :
     | `ASCII 'M', mods when List.mem `Ctrl mods -> (`Enter, [])
     | _ -> key
   in
-  let goto_active = Option.is_some goto_input in
-  if goto_active || Option.is_some quiet_path_input || Option.is_some search_input then
+  if in_prompt then
     match key with
     | `Escape, _ -> Some InputEscape
     | `Enter, _ -> Some InputEnter
     | `Backspace, _ -> Some InputBackspace
-    | `ASCII c, _ when goto_active && c >= '0' && c <= '9' -> Some (InputChar c)
-    | `ASCII c, _ when (not goto_active) && c >= ' ' && c <= '~' -> Some (InputChar c)
+    | `ASCII c, _ when c >= ' ' && c <= '~' -> Some (InputChar c)
     | _ -> None
   else
     match key with
@@ -551,18 +553,19 @@ let parse_key ?goto_input ?quiet_path_input ?search_input (key : Unescape.key) :
     | `ASCII 'M', _ -> Some GotoPrevHighlight
     | _ -> None
 
+(** Convert a terminal event to a command. An open prompt captures keys and ignores
+    mouse input. *)
 let parse_event state event =
+  let in_prompt =
+    prompt_active ~goto_input:state.I.goto_input ~quiet_path_input:state.quiet_path_input
+      ~search_input:state.search_input
+  in
   match event with
   | None -> None
   | Some (`Resize _) -> None
   | Some `End -> Some I.Quit
   | Some (`Mouse (event, (_x, y), _mods)) ->
-      (* Ignore mouse in any input mode *)
-      if
-        Option.is_some state.I.quiet_path_input
-        || Option.is_some state.I.search_input
-        || Option.is_some state.I.goto_input
-      then None
+      if in_prompt then None
       else (
         let header_height = 2 in
         match event with
@@ -581,9 +584,7 @@ let parse_event state event =
         | `Press (`Scroll `Down) -> Some (I.ScrollDown 3)
         | _ -> None)
   | Some (`Paste _) -> None
-  | Some (`Key key) ->
-      parse_key ?goto_input:state.goto_input ?quiet_path_input:state.quiet_path_input
-        ?search_input:state.search_input key
+  | Some (`Key key) -> parse_key ~in_prompt key
 
 let create_tui_callbacks () =
   let term = Term.create ~mouse:true () in

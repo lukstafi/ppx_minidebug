@@ -10,28 +10,26 @@ let prompt_keys : (string * Notty.Unescape.key * I.command option) list =
     ("Ctrl+M", ctrl_m, Some InputEnter);
     ("Escape", (`Escape, []), Some InputEscape);
     ("Backspace", (`Backspace, []), Some InputBackspace);
+    ("M", (`ASCII 'M', []), Some (InputChar 'M'));
+    ("3", (`ASCII '3', []), Some (InputChar '3'));
   ]
 
-let check mode parse cases =
+let check_mode mode ~goto_input ~quiet_path_input ~search_input cases =
+  let in_prompt = Tui.prompt_active ~goto_input ~quiet_path_input ~search_input in
   List.iter
     (fun (name, key, expected) ->
-      if parse key <> expected then failwith (Printf.sprintf "%s / %s" mode name))
+      if Tui.parse_key ~in_prompt key <> expected then
+        failwith (Printf.sprintf "%s / %s" mode name))
     cases
 
 let () =
-  let text_prompt_keys =
-    prompt_keys @ [ ("M", (`ASCII 'M', []), Some (I.InputChar 'M')) ]
-  in
-  check "search" (fun key -> Tui.parse_key ~search_input:"foo" key) text_prompt_keys;
-  check "quiet path"
-    (fun key -> Tui.parse_key ~quiet_path_input:"foo" key)
-    text_prompt_keys;
-  check "scope ID"
-    (fun key -> Tui.parse_key ~goto_input:"12" key)
-    (prompt_keys
-    @ [ ("3", (`ASCII '3', []), Some (I.InputChar '3')); ("M", (`ASCII 'M', []), None) ]);
-  check "navigation"
-    (fun key -> Tui.parse_key key)
+  check_mode "search" ~goto_input:None ~quiet_path_input:None ~search_input:(Some "foo")
+    prompt_keys;
+  check_mode "quiet path" ~goto_input:None ~quiet_path_input:(Some "foo")
+    ~search_input:None prompt_keys;
+  check_mode "scope ID" ~goto_input:(Some "12") ~quiet_path_input:None ~search_input:None
+    prompt_keys;
+  check_mode "navigation" ~goto_input:None ~quiet_path_input:None ~search_input:None
     [
       ("Enter", (`Enter, []), Some I.ToggleExpansion);
       ("Ctrl+M", ctrl_m, Some I.ToggleExpansion);
